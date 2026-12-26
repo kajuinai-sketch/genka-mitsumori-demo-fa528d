@@ -1,0 +1,170 @@
+(window.Mods ||= []).push(x => {
+  'use strict';
+  const { $, main, C, S, U, D, esc, yen, pct, dims, steps, entries, entry, calc, latest, inp, field, urls, openView, addItem, addLine, newQuote, go, refresh, draw, nav, pickFile, post, toast, today, jdate, VIEW, ACT, SET, PICK, HOOK, STAY } = x;
+  const IMG = '.pdf,.png,.jpg,.jpeg,.heic,.tif,.tiff,application/pdf,image/*', KIND = { mail: 'メール', fax: 'FAX', scan: 'スキャン', hand: '手で置いた図面' };
+  const KEYS = [['name', '品番'], ['mat', '材質'], ['od', '外径'], ['t', '肉厚'], ['len', '長さ'], ['bends', '曲げ回数']], RANGE = { od: [6, 101.6], t: [0.5, 12], len: [20, 6000], bends: [0, 14] };
+  const A = { rev: 0, items: [], busy: 0, mail: {}, folder: {}, off: false, sending: null };
+  const canon = s => String(s || '').normalize('NFKC').toUpperCase().replace(/[^0-9A-Z]/g, ''), md = d => { const m = /^\d{4}-(\d\d)-(\d\d)/.exec(d || ''); return m ? `${+m[1]}/${+m[2]}` : ''; }, hm = t => (t || '').slice(11, 16).replace(/^0/, '');
+  const at = t => t ? (t.slice(0, 10) === today() ? hm(t) : `${md(t)} ${hm(t)}`) : '';
+  const daysTo = d => Math.round((new Date(d + 'T00:00') - new Date(today() + 'T00:00')) / 864e5);
+  function sort(fields) {
+    const v = {}, chk = []; KEYS.forEach(([k]) => { const f = fields[k], r = RANGE[k], ok = f && (!r || (f.v >= r[0] && f.v <= r[1])); v[k] = ok ? f.v : null; if (!ok || !f.sure) chk.push(k); });
+    v.R = fields.R ? fields.R.v : null; v.painted = fields.painted && fields.painted.sure ? fields.painted.v : null; v.parts = fields.parts ? fields.parts.v : null;
+    return { v, chk };
+  }
+  x.sortRead = sort;
+  const all = () => [...A.items, ...S.work.reads.map(r => ({ id: r.id, g: r.id, t: '', kind: 'hand', file: r.draw.name, draw: r.draw, ok: true, fields: {}, old: r }))];
+  const get = id => all().find(a => a.id === id), who = a => a.addr || (a.tel ? 'tel:' + a.tel.replace(/\D/g, '') : '');
+  function state(a) {
+    const s = S.work.arr[a.id] || {}, { v, chk } = a.old ? { v: a.old.v, chk: a.old.chk } : sort(a.fields || {}), known = S.work.senders[who(a)];
+    const base = { ...v, company: known || a.company || '', qty: a.qty ?? null, year: a.year ?? null }, c = [...chk];
+    if (!known && base.company) c.push('company'); if (base.qty && !a.qs) c.push('qty');
+    return { ...s, v: { ...base, ...s.v }, chk: s.chk || c, quote: s.quote ?? a.kind !== 'hand', base: s.base || (a.old && a.old.base) };
+  }
+  const blank = v => v == null || v === '';
+  function left(s) { const ks = KEYS.map(k => k[0]); if (s.quote) ks.push('company', 'qty'); return ks.filter(k => s.chk.includes(k) && !(k === 'company' && blank(s.v.company)) || (blank(s.v[k]) && k !== 'company')); }
+  const missing = s => left(s).filter(k => blank(s.v[k]));
+  function edit(w, a, fn) { const c = state(a), s = w.arr[a.id] ||= {}; s.v = { ...c.v }; s.chk = [...c.chk]; fn(s); }
+  const waiting = () => all().filter(a => !(S.work.arr[a.id] || {}).done);
+  function before(v) { const c = canon(v.name); if (c.length < 4) return null; const l = entries().filter(e => canon((e.custom && e.custom.no) || e.name) === c); return l[l.length - 1] || null; }
+  const FLAT = s => canon(s);
+  function changes(e, v) { const o = { mat: e.pipe.mat, od: e.pipe.od, t: e.pipe.t, len: e.pipe.len, bends: e.spec.bends }; return KEYS.slice(1).filter(([k]) => !blank(v[k]) && (k === 'mat' ? FLAT(o[k]) !== FLAT(v[k]) : Math.abs(o[k] - v[k]) > .001)).map(([k, t]) => ({ k, t, from: o[k], to: v[k] })); }
+  const near = v => { const l = x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }); return l[0].it.code; };
+  const NAME = Object.fromEntries([...KEYS, ['company', '客先'], ['qty', '本数']]);
+  function got(j) { const same = j.rev === A.rev && !j.items; Object.assign(A, j); if (!same) paint(); else strip(); }
+  async function poll() {
+    try { const r = await fetch('/api/inbox?rev=' + A.rev); if (!r.ok) throw 0; A.off = false; got(await r.json()); } catch { if (!A.off) { A.off = true; strip(); } }
+    clearTimeout(A.timer); A.timer = setTimeout(poll, A.busy ? 1200 : document.hidden ? 30000 : 8000);
+  }
+  const typing = () => { const t = document.activeElement; return t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) && t.type !== 'checkbox'; };
+  function paint() {
+    nav(); if (U.view === 'list' && !typing()) return refresh(draw); if (U.view !== 'arrive' || $('dialog[open]')) return;
+    if ($('#alist') && typing()) { $('#alist').innerHTML = sideHtml(); strip(); } else if (!U.aset) refresh(draw); else strip();
+  }
+  function strip() { const r = $('#recv'); if (r) r.innerHTML = stripHtml(); }
+  HOOK.count = () => waiting().length;
+  const line = (name, s, on, what) => !on ? '' : `<span class="${s.err ? 'dot' : ''}">${name}　${s.err ? esc(s.err) : s.at ? `${hm(s.at)}に確認` : '確かめています'}${what && !s.err ? `　<small>${esc(what)}</small>` : ''}</span>`;
+  const short = p => (p || '').split('/').filter(Boolean).pop() || '';
+  function stripHtml() {
+    const on = A.mail.on || A.folder.on;
+    return `${A.off ? '<span class="dot">サーバーにつながりません。起動しているか確かめてください</span>' : on ? line('メール', A.mail, A.mail.on, A.mail.user) + line('FAX・スキャン', A.folder, A.folder.on, short(A.folder.path)) : '<span>メールとFAXの受け取りは、まだ始めていません</span>'}${A.busy || A.sending ? `<b>読んでいます${A.sending ? ` ${A.sending.i}／${A.sending.n}` : ''}</b>` : ''}<span class="sp"></span>${on ? '<button class="btn" id="a-check" data-act="acheck">今すぐ確かめる</button>' : ''}<button class="btn" id="a-set" data-act="aset">受け取り方</button><button class="btn" id="a-pick" data-act="apick" ${A.sending ? 'disabled' : ''}>図面を選ぶ</button>`;
+  }
+  const title = a => { const s = state(a); return s.v.name || a.file || '品番なし'; };
+  const sender = a => state(a).v.company || a.from || a.tel || KIND[a.kind];
+  function groups(done) {
+    const m = new Map(); all().filter(a => !!(S.work.arr[a.id] || {}).done === done).forEach(a => { const k = a.g || a.id; if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
+    const l = [...m.values()]; l.forEach(g => g.sort((p, q) => (p.n || 0) - (q.n || 0))); if (!done) l.sort((p, q) => (p[0].due || '9') < (q[0].due || '9') ? -1 : (p[0].due || '9') > (q[0].due || '9') ? 1 : (p[0].t < q[0].t ? 1 : -1)); return l;
+  }
+  function sideHtml() {
+    const done = !!U.adone, gs = groups(done), n = waiting().length;
+    const row = a => { const s = state(a), k = a.err ? [] : left(s), st = S.work.arr[a.id] || {}; return `<li><button id="a-${a.id}" data-act="aopen" data-v="${a.id}" ${a.id === U.arr ? 'aria-current="true"' : ''}><b>${esc(title(a))}</b><span>${done ? (st.done === 'made' ? '済み' : '外した') : ''}</span><small>${a.err ? `<span class="dot">開けません</span>` : done ? esc(a.file) : a.ok === false ? '<span class="dot">図面ではなさそうです</span>' : k.length ? `<span class="dot">確かめる欄 ${k.length}</span>` : 'すべて読めました'}</small></button></li>`; };
+    return `<div class="seg"><button id="as-0" data-act="adone" data-v="" aria-pressed="${!done}">まだ ${n}</button><button id="as-1" data-act="adone" data-v="1" aria-pressed="${done}">済み ${all().length - n}</button></div>
+      ${gs.slice(0, 200).map(g => { const a = g[0], d = a.due && !done ? daysTo(a.due) : null; return `<div class="ag"><p><b>${esc(sender(a))}</b><span>${at(a.t)}</span></p>${d != null ? `<p class="${d <= 2 ? 'dot' : ''}">回答 ${md(a.due)}まで${d < 0 ? '（過ぎています）' : d === 0 ? '（今日）' : ''}</p>` : ''}<ul>${g.map(row).join('')}</ul></div>`; }).join('') || `<p>${done ? 'まだありません。' : '新しい図面はありません。'}</p>`}`;
+  }
+  function crop(a, k) {
+    const f = a.fields && a.fields[k]; if (!f || !f.box || !a.size) return `<span class="crop none">${a.old ? '' : f && k === 'name' ? 'ファイル名から' : '図面で見つかりません'}</span>`;
+    const [W, H] = a.size[f.page || 0], [bx, by, bw, bh] = f.box, s = Math.min(24 / (bh * H), 176 / (bw * W)), u = urls(a.draw)[f.page || 0];
+    return `<button type="button" class="crop" tabindex="-1" data-act="alook" data-k="${k}" title="図面の場所を見る" aria-label="${NAME[k]}の場所を図面で見る" style="background-image:url('${u}');background-size:${(W * s).toFixed(1)}px ${(H * s).toFixed(1)}px;background-position:${(-(bx * W * s) + (188 - bw * W * s) / 2).toFixed(1)}px ${(-(by * H * s) + (34 - bh * H * s) / 2).toFixed(1)}px"></button>`;
+  }
+  function vArrive() {
+    if (U.aset) return vSet();
+    const un = groups(!!U.adone).flat(); if (!get(U.arr) || !un.some(a => a.id === U.arr)) U.arr = un.length ? un[0].id : null;
+    const a = get(U.arr), head = `<div class="recv" id="recv">${stripHtml()}</div>`;
+    if (!a) {
+      const on = A.mail.on || A.folder.on, any = all().length;
+      main.innerHTML = `${head}<div class="work" data-drop="reads"><aside class="side" id="alist">${sideHtml()}</aside><div class="body">${steps(1)}<div class="empty"><h2>${any && !U.adone ? '届いた図面は、すべて終わりました' : '届いた図面が、ここに並びます'}</h2><ul class="ways"><li><b>メールで届く</b><p>${A.mail.on ? `${esc(A.mail.user)} を見張っています` : '添付の図面を自動で読みます'}</p>${A.mail.on ? '' : '<button class="btn main" data-act="aset" id="ae-m">メールをつなぐ</button>'}</li><li><b>FAX・スキャンで届く</b><p>${A.folder.on ? `「${esc(short(A.folder.path))}」を見張っています` : '複合機の保存先を自動で読みます'}</p>${A.folder.on ? '' : '<button class="btn main" data-act="aset" id="ae-f">フォルダを選ぶ</button>'}</li><li><b>手元にある</b><p>PDF・写真をこの画面に置きます</p><button class="btn" data-act="apick" id="ae-p">図面を選ぶ</button></li></ul></div></div></div>`; return;
+    }
+    const s = state(a), v = s.v, st = S.work.arr[a.id] || {}, L = left(s), mis = missing(s), sub = [KIND[a.kind], a.subject, a.from && a.kind === 'mail' ? a.from : a.tel, at(a.t)].filter(Boolean).map(esc).join('　');
+    const other = all().find(q => q !== a && a.sha && q.sha === a.sha && q.draw && a.draw && q.draw.pages[0] === a.draw.pages[0]);
+    const body = a.body ? `<details class="mbody" open><summary>メールの本文</summary><div>${esc(a.body)}</div></details>` : '';
+    const top = (acts, h) => `<div class="bar"><div class="t"><h2>${esc(h || title(a))}</h2><p class="sub">${sub}</p></div><div class="acts">${acts}</div></div>`;
+    const wrap = inner => { main.innerHTML = `${head}<div class="work" data-drop="reads"><aside class="side" id="alist">${sideHtml()}</aside><div class="body">${steps(st.done ? 3 : 2)}${inner}</div></div>`; };
+    if (a.err) return wrap(`${top(`<button class="btn" id="a-skip" data-act="askip">一覧から外す</button>`, a.file)}<div class="empty"><p class="warn">${esc(a.err)}</p><p>元の${a.kind === 'mail' ? 'メール' : 'ファイル'}で開いて、図面のPDFか写真をこの画面に置いてください。</p>${body}</div>`);
+    const pg = Math.min(U.apage || 0, a.draw.pages.length - 1), fs = a.fields || {}, sheet = `<div><div class="ptools">${a.draw.pages.length > 1 ? `<span class="seg">${a.draw.pages.map((_, i) => `<button id="ap-${i}" data-act="apage" data-v="${i}" aria-pressed="${i === pg}">${i + 1}ページ</button>`).join('')}</span>` : ''}${a.cover && a.cover.length ? `<button class="txt" id="a-cover" data-act="acover">送付状を見る</button>` : ''}<span class="sp"></span><button class="txt" id="a-big" data-act="abig">大きく開く</button></div>
+      <div class="sheet" id="sheet"><img src="${esc(urls(a.draw)[pg])}" alt="届いた図面">${KEYS.map(([k]) => { const f = fs[k]; return f && f.box && (f.page || 0) === pg ? `<i class="${s.chk.includes(k) && !st.done ? 'q' : ''}" data-m="${k}" style="left:${(f.box[0] * 100 - .4).toFixed(2)}%;top:${(f.box[1] * 100 - .5).toFixed(2)}%;width:${(f.box[2] * 100 + .8).toFixed(2)}%;height:${(f.box[3] * 100 + 1).toFixed(2)}%"></i>` : ''; }).join('')}</div>${body}</div>`;
+    if (st.done) {
+      const e = st.item && entry(st.item), q = st.qid && S.work.quotes.find(q => q.id === st.qid);
+      return wrap(`${top('<button class="btn" id="a-redo" data-act="aredo">「まだ」に戻す</button>')}<div class="acols">${sheet}<div><section><h3>${st.done === 'made' ? '品番にしました' : '一覧から外しました'}</h3>${e ? `<p>${esc(e.name)}　${esc(e.pipe.mat)} ${dims(e.pipe)}　原価 ${yen(calc(e).now.total)}</p><p class="btns" style="margin-top:10px"><button class="btn" id="a-cost" data-act="open" data-v="${esc(e.id)}">原価を見る</button>${q ? `<button class="btn" id="a-quote" data-act="openq" data-v="${q.id}">見積書を見る</button>` : ''}</p>` : st.done === 'made' ? '<p class="sub">この品番は削除されています。</p>' : ''}</section></div></div>`);
+    }
+    const p = before(v), ch = p ? changes(p, v) : [], how = s.how || (ch.length ? 'new' : 'use'), dl = p && latest().find(d => d.item === p.id);
+    const fr = (k, t, o = {}) => { const r = RANGE[k], c = L.includes(k); return `<div class="fr ${c ? 'q' : ''}"><label for="af-${k}">${t}</label>${o.src ?? crop(a, k)}<span>${inp('af-' + k, v[k], { set: 'arr', k, text: !r && k !== 'qty', min: r ? r[0] : k === 'qty' ? 1 : null, max: r ? r[1] : k === 'qty' ? 9999999 : null, int: k === 'bends' || k === 'qty', list: k === 'mat' ? 'amats' : '', label: t, cls: c ? 'chk' : '', ph: o.ph || '' })}</span></div>`; };
+    const from = (k, t) => `<span class="crop none">${blank(t) || t !== v[k] ? (k === 'company' && v[k] && v[k] === S.work.senders[who(a)] ? '前に入れた名前' : '') : k === 'company' && a.kind !== 'mail' ? 'FAXの印字から' : 'メールの本文から'}</span>`;
+    const go1 = `<button class="btn main" id="a-ok" data-act="aok" ${mis.length ? 'disabled' : ''}>${s.quote ? '見比べた。見積書に入れる' : '見比べた。品番にする'}</button>`;
+    wrap(`${top(`<button class="btn" id="a-skip" data-act="askip">見積もりしない</button>${go1}`)}
+      ${other ? `<p class="warn" style="margin:14px 0 0">同じ図面が ${at(other.t) || '前'} にも届いています${(S.work.arr[other.id] || {}).done ? '（済み）' : ''}。</p>` : ''}
+      <div class="acols">${sheet}<div>
+      <p class="todo ${L.length ? 'dot' : ''}">${mis.length ? `${mis.map(k => NAME[k]).join('・')}を入れてください` : L.length ? `橙の線の欄（${L.map(k => NAME[k]).join('・')}）を、図面と見比べてください` : 'すべての欄を読めました。図面と見比べてください'}</p>
+      ${KEYS.map(([k, t]) => fr(k, t, { ph: k === 'bends' ? 'なければ0' : '' })).join('')}
+      ${v.parts || v.painted != null ? `<p class="sub" style="margin:8px 0 0">${v.parts ? `部品　${v.parts.map(q => `${esc(q[0])}×${q[1]}`).join('、')}` : ''}${v.painted != null ? `${v.parts ? '　' : ''}塗装　${v.painted ? 'あり' : 'なし'}` : ''}</p>` : ''}
+      <section style="margin-top:20px"><label class="ck"><input type="checkbox" id="a-q" data-set="aquote" ${s.quote ? 'checked' : ''}>見積書にも入れる</label>${s.quote ? `<div style="margin-top:8px">${fr('company', '客先', { src: from('company', a.company) })}${fr('qty', '本数', { src: from('qty', a.qty) })}</div>${a.due || a.hope ? `<p class="sub">${[a.due && `回答期限　${jdate(a.due)}`, a.hope && `希望納期　${jdate(a.hope)}`].filter(Boolean).join('　')}</p>` : ''}` : ''}</section>
+      <section style="margin-top:20px">${p ? `<h3>前にも作った品番です</h3><p>${ch.length ? `変わった所　${ch.map(c => `<b>${c.t} ${esc(c.from)} → ${esc(c.to)}</b>`).join('、')}` : '寸法は前と同じです'}</p><p class="sub">前の原価 ${yen(calc(p).now.total)}${dl ? `　決まった単価 ${yen(dl.final)}（${jdate(dl.date)}）` : ''}</p>
+        <div class="pick2"><label class="ck"><input type="radio" name="how" id="ah-use" data-set="ahow" data-k="use" ${how === 'use' ? 'checked' : ''}>前の品番をそのまま使う</label><label class="ck"><input type="radio" name="how" id="ah-new" data-set="ahow" data-k="new" ${how === 'new' ? 'checked' : ''}>前の品番をもとに、新しく作る</label></div>`
+      : `<label class="f">もとにする品番（溶接のか所数・釜の本数などを引き継ぎます）<select id="a-base" data-set="abase">${x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }).slice(0, 30).map(({ it }) => `<option value="${esc(it.code)}" ${it.code === (s.base || near(v)) ? 'selected' : ''}>${esc(it.name)}　${dims(it.pipe)}　曲げ${it.spec.bends}回</option>`).join('')}</select></label>`}</section>
+      <p class="sub" style="margin-top:16px">Enterを押すと、次の橙の欄へ進みます。</p></div></div>
+      <datalist id="amats">${[...new Set(D().pipes.map(q => q.mat))].map(m => `<option value="${esc(m)}">`).join('')}</datalist>`);
+  }
+  const cur = () => get(U.arr);
+  const show = id => { U.arr = id; U.apage = 0; const a = get(id), s = a && !a.err && !(S.work.arr[id] || {}).done && left(state(a)); U.focus = s ? (s.length ? 'af-' + s[0] : 'a-ok') : null; };
+  ACT.aopen = t => { show(t.dataset.v); scrollTo(0, 0); }; ACT.adone = t => { U.adone = !!t.dataset.v; U.arr = null; };
+  ACT.apage = t => { U.apage = +t.dataset.v; }; ACT.abig = () => { const a = cur(); openView(a.draw.name, urls(a.draw)); return STAY; }; ACT.acover = () => { const a = cur(); openView(a.file, a.cover.map(p => `img/${a.draw.id}-${p}`)); return STAY; };
+  const look = k => { document.querySelectorAll('#sheet i').forEach(i => i.classList.toggle('now', i.dataset.m === k)); };
+  ACT.alook = t => { const f = cur().fields[t.dataset.k]; if ((f.page || 0) !== (U.apage || 0)) { U.apage = f.page || 0; U.focus = 'af-' + t.dataset.k; return; } $('#af-' + t.dataset.k).focus(); look(t.dataset.k); return STAY; };
+  document.addEventListener('focusin', e => { if (U.view === 'arrive' && /^af-/.test(e.target.id || '')) look(e.target.id.slice(3)); });
+  function company(w, a, v) { all().filter(q => q.g === a.g && !(w.arr[q.id] || {}).done && !q.err).forEach(q => edit(w, q, s => { s.v.company = v; s.chk = s.chk.filter(c => c !== 'company'); })); }
+  SET.arr = (k, i, v) => {
+    const a = cur(), s = state(a); if ((k === 'od' && v && s.v.t * 2 >= v) || (k === 't' && v && s.v.od && v * 2 >= s.v.od)) return '肉厚が外径の半分以上になっています';
+    S.change(w => { if (k === 'company') return company(w, a, v || ''); edit(w, a, q => { q.v[k] = v === '' ? null : v; q.chk = q.chk.filter(c => c !== k); }); });
+  };
+  SET.aquote = (k, i, v) => S.change(w => edit(w, cur(), s => { s.quote = v; })); SET.abase = (k, i, v) => S.change(w => edit(w, cur(), s => { s.base = v; })); SET.ahow = k => S.change(w => edit(w, cur(), s => { s.how = k; }));
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || U.view !== 'arrive' || !/^af-/.test(e.target.id || '')) return; e.preventDefault();
+    const k = e.target.id.slice(3), a = cur(); e.target.blur();
+    const s = state(a); if (blank(s.v[k]) && k !== 'company') { U.focus = 'af-' + k; return refresh(draw); }
+    if (s.chk.includes(k)) S.change(w => { if (k === 'company') company(w, a, s.v.company); else edit(w, a, q => { q.chk = q.chk.filter(c => c !== k); }); });
+    const n = left(state(a)); U.focus = n.length ? 'af-' + n[0] : 'a-ok'; refresh(draw);
+  });
+  function settle(w, a) {
+    const s = state(a), v = s.v, p = before(v), ch = p ? changes(p, v) : [], how = p ? s.how || (ch.length ? 'new' : 'use') : 'new'; let id;
+    if (how === 'use') { id = p.id; w.drawings[id] ||= a.draw; }
+    else { const name = p && ch.length ? `${v.name}（${md(a.t) || md(today())}変更）` : p ? `${v.name}（${md(a.t) || md(today())}）` : v.name; id = addItem(w, entry(p ? p.id : s.base || near(v)), { ...Object.fromEntries(KEYS.concat([['R'], ['painted'], ['parts']]).map(([k]) => [k, v[k]]).filter(q => q[1] != null)), name, no: v.name, qty: v.year || null, drawing: a.draw }); }
+    let qid = null;
+    if (s.quote) {
+      let q = w.quotes.find(q => q.src && q.src === a.g && !q.sent); if (!q) { q = newQuote(w, v.company); q.src = a.g; }
+      if (v.company) q.to = v.company; if (a.due) q.due = a.due; if (a.hope) q.hope = a.hope; if (a.subject) q.subject = a.subject; addLine(q, id, v.qty); qid = q.id;
+      if (v.company && who(a)) w.senders[who(a)] = v.company;
+    }
+    w.arr[a.id] = { v: { ...v }, chk: [], quote: s.quote, done: 'made', item: id, ...(qid ? { qid } : {}) }; return { id, qid };
+  }
+  ACT.aok = () => {
+    const a = cur(), s = state(a); if (missing(s).length) return; let r; S.change(w => { r = settle(w, a); });
+    const rest = waiting().filter(q => q.g === a.g && !q.err).sort((p, q) => (p.n || 0) - (q.n || 0)), n = all().filter(q => q.g === a.g && (S.work.arr[q.id] || {}).qid === r.qid).length;
+    if (r.qid && !rest.length) { go('quote', r.qid); toast(`${n > 1 ? `${n}件を` : `${entry(r.id).name} を`}見積書に入れました。原価を確かめて出してください`, true); return STAY; }
+    const next = rest[0] || groups(false).flat()[0]; if (next) show(next.id); else U.arr = null; scrollTo(0, 0); toast(`${entry(r.id).name} を${r.qid ? '見積書に入れました' : '品番にしました'}`, true);
+  };
+  ACT.askip = () => { const a = cur(); S.change(w => { (w.arr[a.id] ||= {}).done = 'skip'; }); const n = groups(false).flat()[0]; if (n) show(n.id); toast('一覧から外しました。「済み」にあります', true); };
+  ACT.aredo = () => { const a = cur(); S.change(w => { const s = w.arr[a.id]; delete s.done; delete s.item; delete s.qid; }); U.adone = false; show(a.id); };
+  ACT.apick = () => { pickFile('reads', IMG, true); return STAY; };
+  PICK.reads = async files => {
+    if (A.sending) return; const list = files.slice(0, 50), bad = [], ids = []; A.sending = { i: 0, n: list.length }; if (U.view !== 'arrive') go('arrive'); U.adone = U.aset = false;
+    for (const f of list) {
+      A.sending.i++; strip();
+      try { if (f.size > 40e6) throw new Error('40MBを超えています'); const j = await post('/api/arrive', f, f.name); if (j.err) throw new Error(j.err); ids.push(...j.ids); await poll(); }
+      catch (e) { bad.push(`${f.name}：${e.message}`); }
+    }
+    A.sending = null; await poll(); if (ids.length && U.view === 'arrive') { show(ids[0]); refresh(draw); } else strip();
+    toast(bad.length ? `読めなかった図面 ${bad.length}件　${bad[0]}` : `${ids.length}件の図面を読みました${files.length > 50 ? '。残りは続けて選んでください' : ''}`, false, bad.length ? 9000 : 4000);
+  };
+  ACT.acheck = t => { t.disabled = true; t.textContent = '確かめています'; const n = A.items.length; post('/api/inbox/check', {}).then(async () => { await poll(); strip(); const d = A.items.length - n; toast(A.mail.err || A.folder.err || (d > 0 ? `${d}件届きました` : '新しい図面はありません')); }).catch(e => { strip(); toast(e.message); }); return STAY; };
+  function vSet() {
+    main.innerHTML = `<div class="recv" id="recv">${stripHtml()}</div><div class="page"><div class="phead"><div><h2>図面の受け取り方</h2><p class="sub">この見本では、設定できません。メールもFAXも、見本の図面が届きます。</p></div><span class="sp"></span><button class="btn" id="sx" data-act="asetx">一覧に戻る</button></div>
+      <div class="two setup"><section><h3>メール</h3><ul class="notes"><li>図面が届くアドレスを1つ登録すると、1分ごとに確かめます。</li><li>読むだけです。送信・削除・既読への変更はしません。</li><li>差出人をしぼれます。</li></ul></section><section><h3>FAX・スキャン</h3><ul class="notes"><li>複合機がPDFを保存するフォルダを登録すると、すぐ読みます。</li><li>元のファイルは動かしません。</li></ul></section></div></div>`;
+  }
+  ACT.aset = () => { if (U.view !== 'arrive') { U.aset = true; go('arrive'); return STAY; } U.aset = !U.aset; }; ACT.asetx = () => { U.aset = false; };
+  HOOK.home = () => {
+    const w = waiting(), soon = w.filter(a => a.due && daysTo(a.due) <= 2).length, qs = S.work.quotes, un = qs.filter(q => q.lines.length && !q.sent), wait = qs.filter(q => q.sent && q.lines.some(l => !l.won)), late = un.filter(q => q.due && daysTo(q.due) <= 2).length;
+    const li = (n, t, act, v, id, note) => `<li><button id="${id}" data-act="${act}" data-v="${v}"><b>${n}</b><span>${t}${note ? `<small class="dot">${note}</small>` : ''}</span></button></li>`;
+    return `<ul class="today">${li(w.length, '届いた図面', 'nav', 'arrive', 'td-a', soon ? `期限が近い ${soon}件` : '')}${li(un.length, 'まだ出していない見積書', 'openq', un[0] ? un[0].id : '', 'td-q', late ? `期限が近い ${late}件` : '')}${li(wait.length, '返事を待っている見積書', 'openq', wait[0] ? wait[0].id : '', 'td-w')}</ul>`;
+  };
+  VIEW.arrive = vArrive; VIEW.master = () => go('arrive');
+  x.arrive = A; poll(); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+});
