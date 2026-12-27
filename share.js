@@ -8,8 +8,8 @@
     f1: { kind: 'fax', from: '', tel: '', company: '見本商事株式会社', g: 'g2', n: 0 }, m4: { ...MAIL, g: 'g3', n: 0, qty: 300, qs: true, subject: 'MP31-0415 変更図面', body: '株式会社見本油圧の田中です。\nMP31-0415の長さが変わりました。300本で再見積もりをお願いします。' }, h1: { kind: 'hand', from: '', g: 'g4', n: 0 } };
   const item = ({ k, t, due, hope }) => {
     const r = FROZEN.read[k], a = about[k], three = a.g === 'g1';
-    return { id: k, sha: k, t, subject: '', body: '', year: null, qty: null, due: null, hope: null, company: '', cover: [], ...a, ...r, draw: { id: k, name: r.file, pages: ['1.jpg'] },
-      ...(three ? { subject: '【見積依頼】配管3点', due, hope, body: `お世話になっております。\n株式会社見本油圧の田中です。\n\n下記3点のお見積もりをお願いいたします。\nMP31-0415　300本\nMP31-0422　1,200本（年間 5,000本）\nMP31-0437　500本\n\n${md(due)}までにご回答いただけますと助かります。\n希望納期 ${md(hope)}\n\nよろしくお願いいたします。` } : {}) };
+    return { id: k, sha: k, t, subject: '', body: '', year: null, qty: null, due: null, dsure: false, dsrc: '', hope: null, company: '', cover: [], ...a, ...r, draw: { id: k, name: r.file, pages: ['1.jpg'] },
+      ...(three ? { subject: '【見積依頼】配管3点', due, dsure: true, dsrc: `${md(due)}までにご回答いただけますと助かります`, hope, body: `お世話になっております。\n株式会社見本油圧の田中です。\n\n下記3点のお見積もりをお願いいたします。\nMP31-0415　300本\nMP31-0422　1,200本（年間 5,000本）\nMP31-0437　500本\n\n${md(due)}までにご回答いただけますと助かります。\n希望納期 ${md(hope)}\n\nよろしくお願いいたします。` } : {}) };
   };
   let box = get('box', null); const arrive = k => { box.push({ k, t: now(), due: day(2), hope: day(45) }); put('box', box); };
   if (!box) { box = []; ['m1', 'm2', 'm3', 'f1'].forEach(arrive); }
