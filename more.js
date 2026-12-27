@@ -83,10 +83,11 @@
   async function camOn(id) {
     try {
       if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+      if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'Far' });
       cam.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 960 }, ...(id ? { deviceId: { exact: id } } : {}) } }); cam.err = ''; cam.video.srcObject = cam.stream;
       cam.list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').map((d, i) => ({ id: d.deviceId, name: d.label || `カメラ${i + 1}` })); cam.id = cam.stream.getVideoTracks()[0].getSettings().deviceId || '';
       if (U.view !== 'inspect') LEAVE.inspect();
-    } catch (e) { cam.stream = null; cam.err = e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザの設定で許可してください' : e.name === 'NotFoundError' ? 'カメラが見つかりません。写真ファイルでも検査できます' : 'カメラを開けませんでした。ほかのアプリが使っていないか確かめてください'; }
+    } catch (e) { cam.stream = null; cam.err = e.name === 'Far' ? 'このPCのブラウザでは、カメラを使えません。写真ファイルで検査できます。カメラは、この画面を動かしているMacで使えます' : e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザの設定で許可してください' : e.name === 'NotFoundError' ? 'カメラが見つかりません。写真ファイルでも検査できます' : 'カメラを開けませんでした。ほかのアプリが使っていないか確かめてください'; }
     if (U.view === 'inspect') refresh(draw);
   }
   ACT.camon = () => { camOn(); return STAY; }; SET.incam = (k, i, v) => { camOn(v); };

@@ -1,6 +1,6 @@
 (window.Mods ||= []).push(x => {
   'use strict';
-  const { $, main, C, S, U, D, esc, yen, pct, dims, entries, entry, calc, latest, inp, field, urls, openView, addItem, addLine, newQuote, go, refresh, draw, nav, pickFile, post, toast, today, jdate, VIEW, ACT, SET, PICK, HOOK, STAY } = x;
+  const { $, main, C, S, U, D, esc, yen, pct, dims, entries, entry, calc, latest, inp, field, urls, openView, addItem, draft, asEntry, readOf, addLine, newQuote, go, refresh, draw, nav, pickFile, post, toast, today, jdate, VIEW, ACT, SET, PICK, HOOK, STAY } = x;
   const IMG = '.pdf,.png,.jpg,.jpeg,.heic,.tif,.tiff,application/pdf,image/*', KIND = { mail: 'メール', fax: 'FAX', scan: 'スキャン', hand: '手で置いた図面' };
   const KEYS = [['name', '品番'], ['mat', '材質'], ['od', '外径'], ['t', '肉厚'], ['len', '長さ'], ['bends', '曲げ回数']], RANGE = { od: [6, 101.6], t: [0.5, 12], len: [20, 6000], bends: [0, 14] };
   const A = { rev: 0, items: [], busy: 0, mail: {}, folder: {}, off: false, sending: null };
@@ -24,11 +24,24 @@
   }
   const blank = v => v == null || v === '', FREE = ['company', 'due'];
   function left(s) { const ks = KEYS.map(k => k[0]); if (s.quote) ks.push('company', 'qty', 'due'); return ks.filter(k => s.chk.includes(k) && !(k === 'company' && blank(s.v.company)) || (blank(s.v[k]) && !FREE.includes(k))); }
+  const readV = v => Object.fromEntries(KEYS.concat([['R'], ['painted'], ['parts']]).map(([k]) => [k, v[k]]).filter(q => q[1] != null));
+  function heirOf(s) {
+    const v = s.v, p = before(v), ch = p ? changes(p, v) : [], how = p ? s.how || (ch.length ? 'new' : 'use') : 'new'; if (how === 'use') return { p, ch, how, list: [], left: [], fix: {} };
+    const b = entry(p ? p.id : s.base || near(v)), h = s.h && s.h.b === b.id ? s.h : { v: {}, ok: [] }, d = draft(b, { ...readV(v), fix: h.v }), e = { ...asEntry(d.item), picks: d.picks }, H = x.heir.H;
+    const ks = H.ask(H.keys(C, x.heir.T(), e), readOf(v), p && { changed: ch.map(c => c.k), todo: [...x.heir.todo(p), ...(d.lost.includes('leak') ? ['test'] : [])] });
+    return { p, ch, how, b, list: x.heir.list(e).filter(r => ks.includes(r.k)), left: ks.filter(k => !h.ok.includes(k)), fix: h.v, ok: h.ok };
+  }
+  const heirEdit = (w, a, fn) => { const o = heirOf(state(a)); edit(w, a, s => { s.h = { b: o.b.id, v: { ...o.fix }, ok: [...o.ok] }; fn(s.h); }); };
+  function nextOf(s, from) { const o = heirOf(s), all = [...KEYS.map(k => 'af-' + k[0]), ...o.list.map(r => 'hr-' + r.k), 'af-company', 'af-qty', 'af-due'], on = [...left(s).map(k => 'af-' + k), ...o.left.map(k => 'hr-' + k)], rest = all.filter(k => on.includes(k)); return rest.find(k => all.indexOf(k) > all.indexOf(from)) || rest[0] || 'a-ok'; }
   const missing = s => left(s).filter(k => blank(s.v[k]) && !FREE.includes(k));
   const asks = s => s.quote && s.chk.includes('due');
   function edit(w, a, fn) { const c = state(a), s = w.arr[a.id] ||= {}; s.v = { ...c.v }; s.chk = [...c.chk]; fn(s); }
   const waiting = () => all().filter(a => !(S.work.arr[a.id] || {}).done);
   function before(v) { const c = canon(v.name); if (c.length < 4) return null; const l = entries().filter(e => canon((e.custom && e.custom.no) || e.name) === c); return l[l.length - 1] || null; }
+  function known(v, p) {
+    const m = blank(v.name) ? null : x.master.find(v.name, v.company); if (!m) return ''; const pr = m.p && m.p[0], d = [['mat', '材質'], ['od', '外径'], ['t', '肉厚'], ['len', '長さ'], ['bends', '曲げ']].filter(([k]) => m[k] != null && !blank(v[k]) && String(m[k]) !== String(v[k]));
+    return `<section style="margin-top:20px" id="known"><h3>登録した品番にあります</h3><p>${[m.to ? esc(m.to) : '', pr ? `前に決まった単価 ${x.master.priceText(pr)}` : ''].filter(Boolean).join('　') || esc(x.master.text(m))}</p>${d.length ? `<p class="dot">登録と違う所　${d.map(([k, t]) => `${t} ${esc(m[k])} → ${esc(v[k])}`).join('、')}</p>` : ''}</section>`;
+  }
   const FLAT = s => canon(s);
   const partKey = l => l.map(p => `${canon(p[0])}×${p[1]}`).sort().join('、'), partText = l => l.length ? l.map(p => `${p[0]}×${p[1]}`).join('、') : 'なし';
   function changes(e, v) {
@@ -67,7 +80,7 @@
   }
   function sideHtml() {
     const done = !!U.adone, gs = groups(done), n = waiting().length;
-    const row = a => { const s = state(a), k = a.err ? [] : left(s), st = S.work.arr[a.id] || {}; return `<li><button id="a-${a.id}" data-act="aopen" data-v="${a.id}" ${a.id === U.arr ? 'aria-current="true"' : ''}><b>${esc(title(a))}</b><span>${done ? (st.done === 'made' ? '済み' : '外した') : ''}</span><small>${a.rest ? `<span class="dot">読んでいない${a.rest}ページ</span>` : a.err ? `<span class="dot">開けません</span>` : done ? esc(a.file) : a.ok === false ? '<span class="dot">図面ではなさそうです</span>' : k.length ? `<span class="dot">確かめる欄 ${k.length}</span>` : 'すべて読めました'}</small></button></li>`; };
+    const row = a => { const s = state(a), k = a.err ? [] : left(s), st = S.work.arr[a.id] || {}; return `<li><button id="a-${a.id}" data-act="aopen" data-v="${a.id}" ${a.id === U.arr ? 'aria-current="true"' : ''}><b>${esc(title(a))}</b><span>${done ? (st.done === 'made' ? '済み' : '外した') : ''}</span><small>${a.rest ? `<span class="dot">読んでいない${a.rest}ページ</span>` : a.err ? `<span class="dot">開けません</span>` : done ? esc(a.file) : a.ok === false ? '<span class="dot">図面ではなさそうです</span>' : k.length ? `<span class="dot">読み取りの確認 ${k.length}</span>` : 'すべて読めました'}</small></button></li>`; };
     return `<div class="seg"><button id="as-0" data-act="adone" data-v="" aria-pressed="${!done}">まだ ${n}</button><button id="as-1" data-act="adone" data-v="1" aria-pressed="${done}">済み ${all().length - n}</button></div>
       ${gs.slice(0, 200).map(g => { const a = g[0], s = state(a), due = s.v.due, ask = !done && asks(s), d = due && !done ? daysTo(due) : null; return `<div class="ag"><p><b>${esc(sender(a))}</b><span>${at(a.t)}</span></p>${d != null ? `<p class="${d <= 2 || ask ? 'dot' : ''}">回答 ${md(due)}まで${d < 0 ? '（過ぎています）' : ask ? '（未確認）' : d === 0 ? '（今日）' : ''}</p>` : ask ? '<p class="dot">期限を確かめる</p>' : ''}<ul>${g.map(row).join('')}</ul></div>`; }).join('') || `<p>${done ? 'まだありません。' : '新しい図面はありません。'}</p>`}`;
   }
@@ -96,7 +109,7 @@
       const e = st.item && entry(st.item), q = st.qid && S.work.quotes.find(q => q.id === st.qid);
       return wrap(`${top('<button class="btn" id="a-redo" data-act="aredo">「まだ」に戻す</button>')}<div class="acols">${sheet}<div><section><h3>${st.done === 'made' ? '品番にしました' : '一覧から外しました'}</h3>${e ? `<p>${esc(e.name)}　${esc(e.pipe.mat)} ${dims(e.pipe)}　原価 ${yen(calc(e).now.total)}</p><p class="btns" style="margin-top:10px"><button class="btn" id="a-cost" data-act="open" data-v="${esc(e.id)}">原価を見る</button>${q ? `<button class="btn" id="a-quote" data-act="openq" data-v="${q.id}">見積書を見る</button>` : ''}</p>` : st.done === 'made' ? '<p class="sub">この品番は削除されています。</p>' : ''}</section></div></div>`);
     }
-    const p = before(v), ch = p ? changes(p, v) : [], how = s.how || (ch.length ? 'new' : 'use'), dl = p && latest().find(d => d.item === p.id);
+    const o = heirOf(s), { p, ch, how } = o, dl = p && latest().find(d => d.item === p.id);
     const fr = (k, t, o = {}) => { const r = RANGE[k], c = L.includes(k); return `<div class="fr ${c ? 'q' : ''}"><label for="af-${k}">${t}</label>${o.src ?? crop(a, k)}<span>${inp('af-' + k, o.val ?? v[k], { set: 'arr', k, text: !r && k !== 'qty', min: r ? r[0] : k === 'qty' ? 1 : null, max: r ? r[1] : k === 'qty' ? 9999999 : null, int: k === 'bends' || k === 'qty', list: k === 'mat' ? 'amats' : '', label: t, cls: c ? 'chk' : '', ph: o.ph || '' })}</span></div>`; };
     const dsrc = `<span class="crop none said" ${a.dsrc ? `title="${esc(a.dsrc)}"` : ''}>${a.dsrc ? `「${esc(a.dsrc)}」` : a.due ? 'メールの本文から' : a.kind === 'mail' ? 'メールに見つかりません' : a.kind === 'hand' ? '' : '紙を見て入れます'}</span>`;
     const from = (k, t) => `<span class="crop none">${blank(t) || t !== v[k] ? (k === 'company' && v[k] && v[k] === S.work.senders[who(a)] ? '前に入れた名前' : '') : k === 'company' && a.kind !== 'mail' ? 'FAXの印字から' : 'メールの本文から'}</span>`;
@@ -104,18 +117,18 @@
     wrap(`${top('')}
       ${other ? `<p class="warn" style="margin:14px 0 0">同じ図面が ${at(other.t) || '前'} にも届いています${(S.work.arr[other.id] || {}).done ? '（済み）' : ''}。</p>` : ''}
       <div class="acols">${sheet}<div>
-      <p class="todo ${L.length ? 'dot' : ''}">${mis.length ? `${mis.map(k => NAME[k]).join('・')}を入れてください` : L.length ? `あと${L.length}か所。${L.map(k => NAME[k]).join('・')}を${L.every(k => FREE.includes(k)) ? '確かめてください' : '図面と見比べてください'}` : 'すべての欄を読めました。図面と見比べてください'}</p>
+      <p class="todo ${L.length + o.left.length ? 'dot' : ''}">${mis.length ? `${mis.map(k => NAME[k]).join('・')}を入れてください` : L.length + o.left.length ? `あと${L.length + o.left.length}か所。${[...(L.length ? [L.map(k => NAME[k]).join('・')] : []), ...(o.left.length ? [`引き継いだ欄${o.left.length}つ`] : [])].join('と、')}を${L.some(k => !FREE.includes(k)) ? '図面と見比べて' : '確かめて'}ください` : 'すべての欄を読めました。図面と見比べてください'}</p>
       <div class="frs">${KEYS.map(([k, t]) => fr(k, t, { ph: k === 'bends' ? 'なければ0' : '' })).join('')}</div>
       ${v.parts || v.painted != null ? `<p class="sub" style="margin:8px 0 0">${v.parts ? `部品　${v.parts.map(q => `${esc(q[0])}×${q[1]}`).join('、')}` : ''}${v.painted != null ? `${v.parts ? '　' : ''}塗装　${v.painted ? 'あり' : 'なし'}` : ''}</p>` : ''}
-      <section style="margin-top:20px"><label class="ck"><input type="checkbox" id="a-q" data-set="aquote" ${s.quote ? 'checked' : ''}>見積書にも入れる</label>${s.quote ? `<div class="frs" style="margin-top:8px">${fr('company', '客先', { src: from('company', a.company) })}${fr('qty', '本数', { src: from('qty', a.qty) })}${fr('due', '回答期限', { src: dsrc, val: x.dayText(v.due), ph: '例 1/8　なければ空' })}</div>${a.hope ? `<p class="sub" style="margin-top:6px">希望納期　${jdate(a.hope)}</p>` : ''}` : ''}</section>
-      <section style="margin-top:20px">${p ? `<h3>前にも作った品番です</h3><p>${ch.length ? `変わった所　${ch.map(c => `<b>${c.t} ${esc(c.from)} → ${esc(c.to)}</b>`).join('、')}` : '図面の内容は前と同じです'}</p><p class="sub">前の原価 ${yen(calc(p).now.total)}${dl ? `　決まった単価 ${yen(dl.final)}（${jdate(dl.date)}）` : ''}</p>
+      ${known(v, p)}<section style="margin-top:20px">${p ? `<h3>前にも作った品番です</h3><p>${ch.length ? `変わった所　${ch.map(c => `<b>${c.t} ${esc(c.from)} → ${esc(c.to)}</b>`).join('、')}` : '図面の内容は前と同じです'}</p><p class="sub">前の原価 ${yen(calc(p).now.total)}${dl ? `　決まった単価 ${yen(dl.final)}（${jdate(dl.date)}）` : ''}</p>
         <div class="pick2"><label class="ck"><input type="radio" name="how" id="ah-use" data-set="ahow" data-k="use" ${how === 'use' ? 'checked' : ''}>前の品番をそのまま使う</label><label class="ck"><input type="radio" name="how" id="ah-new" data-set="ahow" data-k="new" ${how === 'new' ? 'checked' : ''}>前の品番をもとに、新しく作る</label></div>`
-      : `<label class="f">もとにする品番（溶接のか所数・釜の本数などを引き継ぎます）<select id="a-base" data-set="abase">${x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }).slice(0, 30).map(({ it }) => `<option value="${esc(it.code)}" ${it.code === (s.base || near(v)) ? 'selected' : ''}>${esc(it.name)}　${dims(it.pipe)}　曲げ${it.spec.bends}回</option>`).join('')}</select></label><button class="txt" id="a-find" data-act="arrfind" style="margin-top:8px">似た図面を並べて見る</button>`}</section>
+      : `<label class="f">もとにする品番<select id="a-base" data-set="abase">${x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }).slice(0, 30).map(({ it }) => `<option value="${esc(it.code)}" ${it.code === (s.base || near(v)) ? 'selected' : ''}>${esc(it.name)}　${dims(it.pipe)}　曲げ${it.spec.bends}回</option>`).join('')}</select></label><button class="txt" id="a-find" data-act="arrfind" style="margin-top:8px">似た図面を並べて見る</button>`}${o.list.length ? `<div id="heir"><p class="${o.left.length ? 'dot' : ''}"><b>もとの品番から引き継いだ欄　${o.left.length ? `あと${o.left.length}か所` : 'すべて確かめました'}</b></p>${x.heir.boxes(o.list, o.left)}${o.left.length ? '<p class="sub">図面や作り方と見比べて、違えば直し、同じなら「合っている」を押してください。</p>' : ''}</div>` : ''}</section>
+      <section style="margin-top:20px"><label class="ck"><input type="checkbox" id="a-q" data-set="aquote" ${s.quote ? 'checked' : ''}>見積書にも入れる</label>${s.quote ? `<div class="frs" style="margin-top:8px">${fr('company', '客先', { src: from('company', a.company) })}${fr('qty', '本数', { src: from('qty', a.qty) })}${fr('due', '回答期限', { src: dsrc, val: x.dayText(v.due), ph: '例 1/8　なければ空' })}</div>${a.hope ? `<p class="sub" style="margin-top:6px">希望納期　${jdate(a.hope)}</p>` : ''}` : ''}</section>
       <div class="go2">${go1}<button class="btn" id="a-skip" data-act="askip">見積もりしない</button></div><p class="sub">Enterを押すと、次に確かめる欄へ進みます。</p></div></div>
       <datalist id="amats">${[...new Set(D().pipes.map(q => q.mat))].map(m => `<option value="${esc(m)}">`).join('')}</datalist>`);
   }
   const cur = () => get(U.arr);
-  const show = id => { U.arr = id; U.apage = 0; const a = get(id), s = a && !a.err && !(S.work.arr[id] || {}).done && left(state(a)); U.focus = s ? (s.length ? 'af-' + s[0] : 'a-ok') : null; };
+  const show = id => { U.arr = id; U.apage = 0; const a = get(id), s = a && !a.err && !(S.work.arr[id] || {}).done && left(state(a)); U.focus = s ? nextOf(state(a)) : null; };
   ACT.aopen = t => { show(t.dataset.v); scrollTo(0, 0); }; ACT.adone = t => { U.adone = !!t.dataset.v; U.arr = null; };
   ACT.arrfind = () => { const v = state(cur()).v, q = {}; ['mat', 'od', 't', 'len', 'bends', 'painted'].forEach(k => { if (!blank(v[k])) q[k] = v[k]; }); x.toFind(q); };
   ACT.apage = t => { U.apage = +t.dataset.v; }; ACT.abig = () => { const a = cur(); openView(a.draw.name, urls(a.draw)); return STAY; }; ACT.acover = () => { const a = cur(); openView(a.file, a.cover.map(p => `img/${a.draw.id}-${p}`)); return STAY; };
@@ -126,7 +139,13 @@
   SET.arr = (k, i, v) => {
     const a = cur(), s = state(a); if ((k === 'od' && v && s.v.t * 2 >= v) || (k === 't' && v && s.v.od && v * 2 >= s.v.od)) return '肉厚が外径の半分以上になっています';
     if (k === 'due') { v = x.dayIn(v); if (v == null) return x.DAYNG; }
-    S.change(w => { if (FREE.includes(k)) return whole(w, a, k, v || ''); edit(w, a, q => { q.v[k] = v === '' ? null : v; q.chk = q.chk.filter(c => c !== k); }); });
+    S.change(w => { if (FREE.includes(k)) return whole(w, a, k, v || ''); edit(w, a, q => { q.v[k] = v === '' ? null : v; q.chk = q.chk.filter(c => c !== k); if (q.h && ['od', 'len', 'bends'].includes(k)) q.h.ok = q.h.ok.filter(c => !x.heir.H.SIZE.includes(c)); }); });
+  };
+  x.heirArrive = {
+    rows: () => heirOf(state(cur())).list,
+    put: (k, v) => S.change(w => heirEdit(w, cur(), h => { h.v[k] = v; h.ok = h.ok.filter(c => c !== k && !(k === 'painted' && c === 'hanger')).concat(k); })),
+    ok: k => S.change(w => heirEdit(w, cur(), h => { h.ok = [...new Set([...h.ok, k])]; })),
+    next: k => nextOf(state(cur()), 'hr-' + k)
   };
   SET.aquote = (k, i, v) => S.change(w => edit(w, cur(), s => { s.quote = v; })); SET.abase = (k, i, v) => S.change(w => edit(w, cur(), s => { s.base = v; })); SET.ahow = k => S.change(w => edit(w, cur(), s => { s.how = k; }));
   document.addEventListener('keydown', e => {
@@ -135,12 +154,12 @@
     if (U.bad) { U.bad = false; U.focus = 'af-' + k; return refresh(draw); }
     const s = state(a); if (blank(s.v[k]) && !FREE.includes(k)) { U.focus = 'af-' + k; return refresh(draw); }
     if (s.chk.includes(k)) S.change(w => { if (FREE.includes(k)) whole(w, a, k, s.v[k]); else edit(w, a, q => { q.chk = q.chk.filter(c => c !== k); }); });
-    const n = left(state(a)); U.focus = n.length ? 'af-' + n[0] : 'a-ok'; refresh(draw);
+    U.focus = nextOf(state(a), 'af-' + k); refresh(draw);
   });
   function settle(w, a) {
-    const s = state(a), v = s.v, p = before(v), ch = p ? changes(p, v) : [], how = p ? s.how || (ch.length ? 'new' : 'use') : 'new'; let id;
+    const s = state(a), v = s.v, o = heirOf(s), { p, ch, how } = o; let id;
     if (how === 'use') { id = p.id; w.drawings[id] ||= a.draw; }
-    else { const name = p && ch.length ? `${v.name}（${md(a.t) || md(today())}変更）` : p ? `${v.name}（${md(a.t) || md(today())}）` : v.name; id = addItem(w, entry(p ? p.id : s.base || near(v)), { ...Object.fromEntries(KEYS.concat([['R'], ['painted'], ['parts']]).map(([k]) => [k, v[k]]).filter(q => q[1] != null)), name, no: v.name, qty: v.year || null, drawing: a.draw }); }
+    else { const name = p && ch.length ? `${v.name}（${md(a.t) || md(today())}変更）` : p ? `${v.name}（${md(a.t) || md(today())}）` : v.name; id = addItem(w, o.b, { ...readV(v), fix: o.fix, todo: o.left, name, no: v.name, qty: v.year || null, drawing: a.draw }); }
     let qid = null;
     if (s.quote) {
       let q = w.quotes.find(q => q.src && q.src === a.g && !q.sent); if (!q) { q = newQuote(w, v.company); q.src = a.g; }
@@ -150,7 +169,8 @@
     w.arr[a.id] = { v: { ...v }, chk: [], quote: s.quote, done: 'made', item: id, ...(qid ? { qid } : {}) }; return { id, qid };
   }
   ACT.aok = () => {
-    const a = cur(), s = state(a); if (missing(s).length) return; let r; S.dropped = 0; S.change(w => { r = settle(w, a); }); const off = S.dropped ? `。手で直した値${S.dropped}つは、寸法が変わったので引き継いでいません` : '';
+    const a = cur(), s = state(a); if (missing(s).length) return; let r;
+    const no = s.quote ? heirOf(s).left : []; if (no.length) { U.focus = 'hr-' + no[0]; return void toast(`引き継いだ欄をあと${no.length}か所確かめると、見積書に入れられます`, false, 6000); } S.dropped = 0; S.change(w => { r = settle(w, a); }); const off = S.dropped ? `。手で直した値${S.dropped}つは、寸法が変わったので引き継いでいません` : '';
     const rest = waiting().filter(q => q.g === a.g && !q.err).sort((p, q) => (p.n || 0) - (q.n || 0)), n = all().filter(q => q.g === a.g && (S.work.arr[q.id] || {}).qid === r.qid).length;
     if (r.qid && !rest.length) { go('quote', r.qid); toast(`${n > 1 ? `${n}件を` : `${entry(r.id).name} を`}見積書に入れました${off || '。原価を確かめて出してください'}`, true, off ? 9000 : 0); return STAY; }
     const next = rest[0] || groups(false).flat()[0]; if (next) show(next.id); else U.arr = null; scrollTo(0, 0); toast(`${entry(r.id).name} を${r.qid ? '見積書に入れました' : '品番にしました'}${off}`, true, off ? 9000 : 0);

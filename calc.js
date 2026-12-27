@@ -126,6 +126,7 @@
   }
   const r2 = v => Math.round(v * 100) / 100;
   function bendTable(T, od, R) { return od <= 25.4 + EPS ? T.bendS : (R && R <= od * 1.2 ? T.bendT : T.bendL); }
+  const needR = (T, od) => bendTable(T, od, 1) !== bendTable(T, od, 1e9);
   function autoTimes(T, pipe, spec, tack) {
     const { od, len } = pipe, o = {};
     o.cut = timeFor(len > LONG ? T.cutLong : T.cut, od, len);
@@ -186,7 +187,8 @@
     time('cut', 'proc1', '切断', find(it.proc1, '切断'), A.cut, 'cut');
     time('chamfer', 'proc1', '面取り', find(it.proc1, '面取り'), A.chamfer, 'chamfer');
     if (A.bend || (!ch && find(it.proc1, '曲げ'))) time('bend', 'proc1', '曲げ　' + spec.bends + '回', find(it.proc1, '曲げ'), A.bend, A.bend && A.bend.proc);
-    it.proc1.filter(l => !/^(切断|面取り|曲げ)/.test(l.label)).forEach((l, i) => keepSheet('p1h' + i, 'proc1', l));
+    const holes = it.proc1.filter(l => !/^(切断|面取り|曲げ)/.test(l.label)); holes.forEach((l, i) => keepSheet('p1h' + i, 'proc1', l));
+    if (ch && ch.holeMin && !holes.length) push('p1h0', 'proc1', '穴あけ・カエリ取', null, { min: ch.holeMin, amount: ch.holeMin * R.charge, src: 'hand', ref: '手入力' }, '分');
     if (tack && (!ch || spec.welds.some(w => !(w.how && HOW[w.how] && HOW[w.how].main)))) {
       const tk = it.proc2.filter(l => l.label === '仮付け'); tk.forEach((l, i) => keepSheet('tack' + i, 'weld', l));
       if (!tk.length) push('tack0', 'weld', '仮付け', null, { min: null, amount: 0, src: 'none', table: '仮付け', why: '元の品番に仮付けの時間なし' }, '分');
@@ -299,6 +301,6 @@
     const w = nb.reduce((s, k) => s + 1 / (k.d + 0.3), 0), ratio = nb.reduce((s, k) => s + k.x.ratio / (k.d + 0.3), 0) / w;
     return { ratio, price: Math.round(cost * ratio), used: nb.map(k => k.x.name) };
   }
-  root.Calc = { WHAT, outside, outsidePrice, crossing, times, measured, cellFor, PROCS, HOW, DAYS, LONG, withRules, machine, gap, expect, rows, used, total, withAdded, withPrices, pipesFor, pipeOf, kgPrice, similar, autoTimes, findPipe, lookup, estimate, errorOf, points, timeFor, pipeWeight, cost, fromSheet, CHARGE, PACK_RATE, SCRAP, FREIGHT, PACK_MAT, KILN, HANGER };
+  root.Calc = { needR, WHAT, outside, outsidePrice, crossing, times, measured, cellFor, PROCS, HOW, DAYS, LONG, withRules, machine, gap, expect, rows, used, total, withAdded, withPrices, pipesFor, pipeOf, kgPrice, similar, autoTimes, findPipe, lookup, estimate, errorOf, points, timeFor, pipeWeight, cost, fromSheet, CHARGE, PACK_RATE, SCRAP, FREIGHT, PACK_MAT, KILN, HANGER };
   if (typeof module !== 'undefined') module.exports = root.Calc;
 })(typeof window !== 'undefined' ? window : globalThis);

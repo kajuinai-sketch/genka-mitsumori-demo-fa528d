@@ -5,7 +5,6 @@
   let D0;
   try { const r = await fetch('data.json'); if (!r.ok) throw new Error('data.json がありません。build_data.py を実行してください'); D0 = await r.json(); await S.load(); }
   catch (e) { main.innerHTML = `<p class="wait">${esc(e.message || 'サーバーにつながりません')}</p>`; return; }
-  S.work.quotes.forEach(q => q.lines.forEach((l, i) => { if (l.lid) return; l.lid = S.nextId('l'); const d = S.work.deals.find(x => x.from === `${q.id}:${l.item}:${i}`); if (d) d.from = q.id + ':' + l.lid; }));
   const noDraw = new URLSearchParams(location.search).has('nodrawing');
   const jp = v => (Math.round(v) || 0).toLocaleString('ja-JP').replace('-', '−'), yen = v => jp(v) + '円';
   const sign = v => { const r = Math.round(v); return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toLocaleString('ja-JP'); };
@@ -21,8 +20,8 @@
     return memoD;
   }
   const build = (prices, rules) => C.withRules(C.withAdded(C.withPrices({ ...D0, items: D0.items.map(i => ({ ...i, spec: { ...i.spec, ...S.work.spec[i.code] } })) }, prices), S.work.table), rules);
-  const entries = () => [...D().items.map(it => ({ id: it.code, name: it.code, it, pipe: it.pipe, spec: it.spec, qty: it.qty })),
-    ...S.work.items.map(x => { const own = D().items.find(i => i.code === x.base), it = own || standIn(x); return { id: x.id, name: x.name, custom: x, it, lost: own ? '' : x.base, pipe: { ...it.pipe, ...x.pipe }, spec: { ...it.spec, ...x.spec }, qty: x.qty }; })];
+  const asEntry = x => { const own = D().items.find(i => i.code === x.base), it = own || standIn(x); return { id: x.id, name: x.name, custom: x, it, lost: own ? '' : x.base, pipe: { ...it.pipe, ...x.pipe }, spec: { ...it.spec, ...x.spec }, qty: x.qty }; };
+  const entries = () => [...D().items.map(it => ({ id: it.code, name: it.code, it, pipe: it.pipe, spec: it.spec, qty: it.qty })), ...S.work.items.map(asEntry)];
   const standIn = x => C.similar({ items: D().items }, { od: x.pipe.od, len: x.pipe.len, bends: x.spec.bends, mat: x.pipe.mat })[0].it;
   const entry = id => entries().find(e => e.id === id);
   const PLACES = [{ id: 'cn', name: '中国工場', rate: 30, once: 24000, days: 30, ok: { rate: true, once: true, days: true } }, { id: 'co', name: '協力工場', rate: 50, once: 4000, days: 10, ok: { rate: true, once: true, days: true } }];
@@ -33,8 +32,8 @@
   };
   const chosen = e => { const id = S.work.make[e.id]; return id ? plansOf(e).find(p => p.id === id) || null : null; };
   function calc(e, d = D(), lot = S.work.lots[e.id], how = chosen(e)) {
-    const picks = { setup: 'b', out: 'b', ...S.work.picks[e.id] }, x = e.custom;
-    const rows = C.rows(d, e.it, x ? { pipe: x.pipe, spec: x.spec, price: x.price, pipeCode: x.pipeCode, kilnN: x.kilnN, hangerN: x.hangerN, packMin: x.packMin } : null, lot);
+    const picks = { setup: 'b', out: 'b', ...(e.picks || S.work.picks[e.id]) }, x = e.custom;
+    const rows = C.rows(d, e.it, x ? { pipe: x.pipe, spec: x.spec, price: x.price, pipeCode: x.pipeCode, kilnN: x.kilnN, hangerN: x.hangerN, packMin: x.packMin, holeMin: x.holeMin } : null, lot);
     const def = x ? 'b' : 'a';
     const use = how ? C.outside(d, rows, picks, def, how, placeOf(how.place), lot) : rows;
     return { rows: use, picks, def, how, a: x ? null : C.total(e.it, rows, null, 'a'), b: C.total(e.it, rows, null, 'b'), now: C.total(e.it, use, picks, def) };
@@ -61,8 +60,9 @@
     const own = ownDraw(e.id), org = e.it.code;
     if (own) return `<section data-drop="${esc(e.id)}"><h3>図面</h3>${thumb(own, 'viewown', e.id)}${dfoot(own, e.id)}</section>`;
     if (e.custom) return `<section data-drop="${esc(e.id)}"><h3>図面</h3>${dropBox('dadd', e.id)}</section><section><h3>元にした ${esc(org)} の図面</h3>${drawing(org)}</section>`;
-    return `<section data-drop="${esc(e.id)}"><h3>図面</h3>${drawing(org)}<div class="dfoot"><button type="button" class="txt" id="dadd" data-act="pickdraw" data-v="${esc(e.id)}">新しい図面に差し替える</button></div></section>`;
+    return `<section data-drop="${esc(e.id)}"><h3>図面</h3>${drawing(org)}<div class="dfoot">${morePages(org).length ? `<small>${morePages(org).length + 1}ページ</small>` : ''}<button type="button" class="txt" id="dadd" data-act="pickdraw" data-v="${esc(e.id)}">新しい図面に差し替える</button></div></section>`;
   }
+  const morePages = code => ((D().items.find(i => i.code === code) || {}).drawPages || []).slice(1);
   const drawing = code => `<button class="draw" id="draw" data-act="view" data-v="${esc(code)}" aria-label="${esc(code)}の図面を大きく開く">${noDraw ? '<span>図面</span>' : `<img src="img/${encodeURIComponent(code)}.png" alt="">`}</button>`;
   function asks(code, all) {
     const it = D().items.find(i => i.code === code), st = S.work.asks[code] || {};
@@ -79,9 +79,10 @@
     const es = entries(), org = es.filter(e => !e.custom).map(e => ({ e, c: calc(e) })), cus = es.filter(e => e.custom).reverse(), secOf = (e, c) => Math.round(C.times(c.rows, c.picks, c.def).full).toLocaleString() + '秒', max = Math.max(...es.map(e => e.pipe.len));
     const same = org.filter(x => Math.abs(x.c.a.total - x.e.it.total) < 0.01).length, left = org.reduce((s, x) => s + openAsks(x.e.id), 0), q = word(U.lf), hit = cus.filter(e => hits(e, q));
     const who = e => `<td><button class="code" id="go-${esc(e.id)}">${esc(e.name)}</button><br><small>${esc(e.pipe.mat)}　${dims(e.pipe)}</small></td><td class="sh">${shape(e, max)}<small>${e.spec.bends ? `曲げ${e.spec.bends}回` : '曲げなし'}</small></td>`;
-    main.innerHTML = `<div class="page home">${HOOK.home ? HOOK.home() : ''}
+    main.innerHTML = `<div class="page home">${HOOK.keep ? HOOK.keep() : ''}${HOOK.home ? HOOK.home() : ''}
       ${cus.length ? `<section><div class="phead"><div><h2>作った品番</h2><p class="sub">${cus.length.toLocaleString()}件。新しい順です。</p></div><span class="sp"></span><input id="lfind" type="search" style="width:250px" placeholder="品番・材質・寸法で探す" aria-label="品番・材質・寸法で探す" autocomplete="off" value="${esc(U.lf || '')}"></div>
-      <div class="scroll"><table><thead><tr><th>品番</th><th>形</th><th>元にした品番</th><th class="n">元の原価</th><th class="n">差</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>${hit.slice(0, MAX).map(e => { const c = calc(e), b = C.total(e.it, C.rows(D(), e.it), null, 'b').total; return `<tr class="go" data-act="open" data-v="${esc(e.id)}">${who(e)}<td>${esc(e.it.code)}</td><td class="n">${yen(b)}</td><td class="n">${sign(c.now.total - b)}円</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('') || '<tr><td colspan="7"><small>見つかりません</small></td></tr>'}</tbody></table></div>${hit.length > MAX ? `<p class="sub" style="margin-top:8px">${hit.length.toLocaleString()}件のうち新しい${MAX}件を出しています。探して絞り込んでください。</p>` : ''}</section>` : ''}
+      <div class="scroll"><table><thead><tr><th>品番</th><th>形</th><th>元にした品番</th><th class="n">元の原価</th><th class="n">差</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>${hit.slice(0, MAX).map(e => { const c = calc(e), n = ctx.heir.todo(e).length, b = C.total(e.it, C.rows(D(), e.it), null, 'b').total; return `<tr class="go" data-act="open" data-v="${esc(e.id)}">${who(e)}<td>${esc(e.it.code)}${n ? `<br><small class="dot">確かめる欄 ${n}</small>` : ''}</td><td class="n">${yen(b)}</td><td class="n">${sign(c.now.total - b)}円</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('') || '<tr><td colspan="7"><small>見つかりません</small></td></tr>'}</tbody></table></div>${hit.length > MAX ? `<p class="sub" style="margin-top:8px">${hit.length.toLocaleString()}件のうち新しい${MAX}件を出しています。探して絞り込んでください。</p>` : ''}</section>` : ''}
+      ${HOOK.master()}
       <section><div class="phead"><div><h2>見本の計算書の品番</h2><p class="sub">${same === org.length ? `${org.length}品番とも、計算書と同じ金額で計算できています。` : `${org.length}品番のうち${same}品番が、計算書と同じ金額です。`}</p></div><span class="sp"></span><button class="btn" id="csvall" data-act="csvall">CSVに書き出す</button></div>
       <div class="scroll"><table><thead><tr><th>品番</th><th>形</th><th class="n">計算書</th><th class="n">図面・表から</th><th class="n">差</th><th>次に見直すのはここ</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>
       ${org.map(({ e, c }) => { const m = biggest(c.rows), d = diff(m); return `<tr class="go" data-act="open" data-v="${esc(e.id)}">${who(e)}
@@ -112,12 +113,13 @@
     return `<tr id="r-${r.key}"><td><span class="lab ${split || (r.b && r.b.src === 'none' && cur === 'b') ? 'dot' : ''}">${esc(r.label)}</span>${note.map(n => `<small>${esc(n)}</small>`).join('')}${HOOK.line ? HOOK.line(r) : ''}</td>${custom ? '' : `<td class="c">${cell('a', r.a)}</td>`}<td class="c">${cell('b', r.b)}</td>
       <td class="c"><div class="hand ${hand ? 'on' : ''}">${inp('h-' + r.key, hand ? p.hand : '', { set: 'hand', k: r.key, label: r.label + 'を手で直す', name: r.label, min: 0, max: r.unit === '分' ? 999 : 9999999 })}<span>${r.unit}</span></div></td><td class="n fig">${yen(u.amount)}</td></tr>`;
   }
-  function formCustom(e) {
+  function formCustom(e, c) {
     const x = e.custom, p = x.pipe, sp = e.spec, found = C.pipeOf(D(), e.it, p, x.pipeCode), h = e.it, cand = C.pipesFor(D(), p.mat, p.od, p.t);
     return `<fieldset><legend>寸法と材料</legend><div class="form">
       ${field('材質', 'f-mat', p.mat, { set: 'pipe', k: 'mat', text: 1, list: 'mats', must: 1 })}${field('外径 mm', 'f-od', p.od, { set: 'pipe', k: 'od', min: 6, max: 101.6, must: 1 })}${field('肉厚 mm', 'f-t', p.t, { set: 'pipe', k: 't', min: 0.5, max: 12, must: 1 })}${field('長さ mm', 'f-len', p.len, { set: 'pipe', k: 'len', min: 20, max: 6000, must: 1 })}
       ${field('材料単価 円/kg', 'f-price', x.price, { set: 'x', k: 'price', min: 1, max: 99999, ph: found ? String(kg1(found)) : String(h.pipe.price), hint: found ? '空欄なら鋼管の表の単価' : '表にない寸法。空欄なら元の単価' })}${field('曲げ回数', 'f-bends', sp.bends, { set: 'spec', k: 'bends', min: 0, max: 14, int: 1, must: 1 })}${field('曲げR mm', 'f-R', sp.R, { set: 'spec', k: 'R', min: 1, max: 999, hint: 'φ21.7超で1Dの判定に使用' })}${field('年間本数', 'f-qty', x.qty, { set: 'x', k: 'qty', min: 1, max: 9999999, int: 1 })}
       ${cand.length > 1 ? `<label class="f w2">使う鋼管<select id="f-pc" data-set="x" data-k="pipeCode">${cand.map(q => `<option value="${esc(q.code)}" ${q === found ? 'selected' : ''}>${esc(q.code)}　${kg1(q)}円/kg　${esc(q.sup || '')}</option>`).join('')}</select><em>同じ寸法が${cand.length}件あります</em></label>` : ''}</div></fieldset>
+      ${HOOK.heir(e, c)}
       <fieldset><legend>購入部品</legend>${sp.parts.map((q, i) => { const lp = D().parts[q[0]]; return `<div class="rows3">${inp('p-c' + i, q[0], { set: 'part', k: 0, i, text: 1, list: 'parts', label: '部品の品番', ph: '部品の品番' })}${inp('p-n' + i, q[1], { set: 'part', k: 1, i, min: 0, max: 999, label: '個数', must: 1 })}${inp('p-p' + i, q[2], { set: 'part', k: 2, i, min: 0, max: 999999, label: '単価', ph: lp != null ? lp + '円' : '単価 円' })}<button class="x" id="p-x${i}" data-act="delpart" data-i="${i}">外す</button></div>`; }).join('')}<button class="txt" id="addpart" data-act="addpart">部品を足す</button></fieldset>
       <fieldset><legend>溶接</legend>${sp.welds.map((w, i) => `<div class="rowsw"><select id="w-h${i}" data-set="weld" data-k="how" data-i="${i}" aria-label="溶接${i + 1}のしかた">${Object.entries(C.HOW).map(([k, h]) => `<option value="${k}" ${k === (w.how || 'co2') ? 'selected' : ''}>${h.pick}</option>`).join('')}</select><label>φ${inp('w-o' + i, w.od, { set: 'weld', k: 'od', i, min: 6, max: 101.6, must: 1, label: `溶接${i + 1}の外径` })}</label><label>${inp('w-n' + i, w.n, { set: 'weld', k: 'n', i, min: 0, max: 20, int: 1, must: 1, label: `溶接${i + 1}のか所数` })}か所</label><button class="x" id="w-x${i}" data-act="delweld" data-i="${i}">外す</button></div>`).join('')}
       <div class="wtools"><button class="txt" id="addweld" data-act="addweld">溶接を足す</button>${sp.welds.some(w => !C.HOW[w.how || 'co2'].main) ? `<label class="ck"><input type="checkbox" id="f-tack" data-set="tack" ${tackOf(e) ? 'checked' : ''}>CO2溶接は仮付けあり</label>` : ''}${sp.welds.some(w => C.HOW[w.how || 'co2'].main) ? '<small>TIG・ろう付けは、仮付けの時間も足します</small>' : ''}</div></fieldset>
@@ -143,7 +145,7 @@
       <div class="acts"><button class="btn" id="copy" data-act="copy">もとにして作る</button><button class="btn main" id="toquote" data-act="toquote">見積書に入れる</button></div></div>
       <div class="cols"><div>
       ${e.lost ? `<p class="warn">もとの ${esc(e.lost)} の計算書がなくなったので、近い ${esc(e.it.code)} の計算書で計算しています。</p>` : ''}${c.now.missing.length ? `<p class="warn">計算に入っていない項目があります: ${esc(c.now.missing.join('、'))}。右の欄に手で入れてください。</p>` : ''}
-      ${x ? formCustom(e) : `${plate(e)}${m && Math.abs(diff(m)) >= 1 ? `<div class="next"><b>次に見直すのはここ</b><span>${esc(m.label)}　計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</span><button class="txt" id="jump" data-act="jump" data-v="${m.key}">この行を見る</button></div>` : ''}`}
+      ${x ? formCustom(e, c) : `${plate(e)}${m && Math.abs(diff(m)) >= 1 ? `<div class="next"><b>次に見直すのはここ</b><span>${esc(m.label)}　計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</span><button class="txt" id="jump" data-act="jump" data-v="${m.key}">この行を見る</button></div>` : ''}`}
       ${c.how ? `<div class="next"><b>${esc(C.WHAT[c.how.what].name)}を${esc(placeOf(c.how.place).name)}に頼む計算です</b><button class="txt" id="unmake" data-act="unmake">社内で全部作る計算に戻す</button></div>` : ''}
       ${dimBar(c)}
       <div class="seg" id="tabs" style="margin-bottom:12px">${[['yen', '金額の内訳'], ['sec', '時間の内訳'], ['place', '本数と作る場所']].map(([k, t]) => `<button id="tab-${k}" data-act="tab" data-v="${k}" aria-pressed="${(U.tab || 'yen') === k}">${t}</button>`).join('')}</div>
@@ -167,7 +169,7 @@
   const jdate = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : s || ''; };
   const quoteNo = w => { const d = today().replace(/-/g, ''); let n = 1; while (w.quotes.some(q => q.no === `${d}-${n}`)) n++; return `${d}-${n}`; };
   const keep = s => (/\d\s*[月/.\-]\s*\d/.test(s || '') ? '' : s || '');
-  const newQuote = (w, to = '') => { const same = to && w.quotes.find(q => q.to === to), b = same || w.quotes[0] || {}, q = { id: S.nextId('q'), to, person: b.person || '', no: quoteNo(w), date: today(), valid: keep(b.valid), delivery: same ? keep(b.delivery) : '', note: same ? keep(b.note) : '', lines: [] }; w.quotes.unshift(q); return q; };
+  const newQuote = (w, to = '') => { const same = to && w.quotes.find(q => q.to === to), b = same || w.quotes[0] || {}, q = { id: S.nextId('q'), to, person: S.share && S.me ? S.me.name : b.person || '', no: quoteNo(w), date: today(), valid: keep(b.valid), delivery: same ? keep(b.delivery) : '', note: same ? keep(b.note) : '', lines: [] }; w.quotes.unshift(q); return q; };
   const addLine = (q, id, n) => {
     const e = entry(id), qty = n || S.work.lots[id] || e.qty || 1, cost = calcFor(e, qty).now.total, own = latest().find(d => d.item === id), last = q.to && S.work.quotes.find(k => k !== q && k.to === q.to && k.lines.length), add = last ? last.lines[0].unit / last.lines[0].costAt : 0;
     q.lines.push({ lid: S.nextId('l'), item: id, name: e.name, qty, unit: own ? own.final : Math.max(1, Math.round(cost * (add || 1))), costAt: cost, ...(own ? { by: `${jdate(own.date)}に決まった単価` } : add ? { by: `${q.to}への前回と同じ上乗せ` } : {}) });
@@ -186,7 +188,7 @@
     const ls = q.lines.map((l, i) => { const e = entry(l.item), c = e && calcFor(e, l.qty); return { l, i, e, cost: c ? c.now.total : l.costAt, miss: c ? c.now.missing : [], sec: c ? C.times(c.rows, c.picks, c.def, runOf(l.item, l.qty)) : null, run: c && (c.now.groups.setup || c.now.groups.out) ? runOf(l.item, l.qty) : 0 }; });
     const sub = q.lines.reduce((s, l) => s + l.unit * l.qty, 0), tax = Math.floor(sub * 0.1), gain = ls.reduce((s, x) => s + (x.l.unit - Math.round(x.cost)) * x.l.qty, 0), work = ls.reduce((s, { l, sec }) => s + (sec ? sec.full * l.qty + sec.setup * Math.ceil(l.qty / runOf(l.item, l.qty)) : 0), 0);
     const side2 = ({ l, i, e, cost, miss, run }) => `<div class="mg"><span class="n" title="原価">${yen(cost)}</span>${inp('la-' + i, (Math.round((l.unit / (Math.round(cost) || cost) - 1) * 1000) / 10).toFixed(1).replace(/^-0\.0$/, '0.0'), { set: 'line', k: 'add', i, min: -99, max: 999, label: '上乗せ', must: 1 })}<span class="n ${l.unit < Math.round(cost) ? 'dot' : ''}" title="1本の利益">${sign(l.unit - Math.round(cost))}円</span><button class="x" id="lx-${i}" data-act="delline" data-i="${i}">外す</button>
-      ${run ? `<p>1回${run.toLocaleString()}本で作る時の原価</p>` : ''}${Math.abs(cost - l.costAt) >= 0.5 ? `<p class="dot">原価が${yen(l.costAt)}から変わりました　<button class="txt" id="re-${i}" data-act="recalc" data-i="${i}">単価を計算し直す</button></p>` : ''}${miss.length ? `<p class="dot">計算に入っていない：${esc(miss.map(m => m.replace(/　/g, ' ')).join('、'))}</p>` : ''}${l.won ? '' : l.by ? `<p>${esc(l.by)}</p>` : hintPrice(e, cost, i, l.unit)}${q.sent && e ? `<label class="won">決まった単価${inp('lw-' + i, l.won, { set: 'won', i, min: 1, max: 99999999, label: '決まった単価', ph: '円' })}</label>` : ''}</div>`;
+      ${run ? `<p>1回${run.toLocaleString()}本で作る時の原価</p>` : ''}${Math.abs(cost - l.costAt) >= 0.5 ? `<p class="dot">原価が${yen(l.costAt)}から変わりました　<button class="txt" id="re-${i}" data-act="recalc" data-i="${i}">単価を計算し直す</button></p>` : ''}${miss.length ? `<p class="dot">計算に入っていない：${esc(miss.map(m => m.replace(/　/g, ' ')).join('、'))}</p>` : ''}${e && ctx.heir.todo(e).length ? `<p class="dot">まだ確かめていない欄：${esc(ctx.heir.names(e).join('、'))}</p>` : ''}${l.won ? '' : l.by ? `<p>${esc(l.by)}</p>` : hintPrice(e, cost, i, l.unit, q.to)}${q.sent && e ? `<label class="won">決まった単価${inp('lw-' + i, l.won, { set: 'won', i, min: 1, max: 99999999, label: '決まった単価', ph: '円' })}</label>` : ''}</div>`;
     main.innerHTML = `<div class="work">${side}<div class="body qd"><div class="bar"><div class="t"><h2>見積書</h2><p class="sub">${[q.sent ? `${jdate(q.sent)}に出しました` : '', q.hope ? `希望納期　${jdate(q.hope)}` : '', q.subject ? `件名「${esc(q.subject)}」` : ''].filter(Boolean).join('　') || '紙の上に、そのまま書けます'}</p></div><dl class="sums"><div><dt>作る時間</dt><dd>${work ? (work / 3600).toLocaleString('ja-JP', { maximumFractionDigits: 1 }) : 0}<i>時間</i></dd></div><div><dt>利益</dt><dd>${jp(gain)}<i>円</i></dd></div><div><dt>利益率</dt><dd>${pct(sub ? gain / sub : 0)}</dd></div><div class="now"><dt>小計（税抜）</dt><dd id="qsum">${jp(sub)}<i>円</i></dd></div></dl><div class="acts"><button class="btn" id="qreply" data-act="qreply" ${q.lines.length ? '' : 'disabled'}>返信文をコピー</button><button class="btn" id="qsent" data-act="qsent" ${q.lines.length ? '' : 'disabled'}>${q.sent ? '「まだ」に戻す' : '出した'}</button><button class="btn ${q.sent ? '' : 'main'}" id="print" data-act="print" ${q.lines.length ? '' : 'disabled'}>印刷・PDF</button></div></div>
       <div class="pkey noprint"><p><b>青い字</b>の所は、そのまま書き換えられます</p>${q.sent ? '' : `<label class="${q.ask || (q.due && q.due <= today()) ? 'dot' : ''}">${q.ask ? '回答期限を確かめてください' : '回答期限'}${inp('qf-due', dayText(q.due), { set: 'q', k: 'due', text: 1, name: '回答期限', ph: '例 1/8' })}</label>${q.ask ? '<button class="txt" id="q-nodue" data-act="nodue">期限なし</button>' : ''}`}</div>
       <div class="paper"><h1>見積書</h1><div class="ptop"><div class="l"><label class="to">${inp('qf-to', q.to, { set: 'q', k: 'to', text: 1, ph: '会社名', label: '宛先' })}<span class="po">${esc(q.to) || '　'}</span><span class="on">御中</span></label><p class="lead">下記のとおり、お見積り申し上げます。</p><p class="pay"><span>お見積金額（税込）</span><b>${jp(sub + tax)}<i>円</i></b></p></div><div class="r">${F('見積番号', 'no')}<label><span>日付</span><input type="date" id="qf-date" value="${esc(q.date)}" data-set="q" data-k="date"><span class="po">${esc(jdate(q.date))}</span></label><p class="co"><b>株式会社 見本パイプ</b><br>〒000-0000<br>見本県見本市見本町1-2-3</p>${F('担当', 'person')}</div></div>
@@ -198,12 +200,13 @@
   }
   function dealRow(x) { const e = entry(x.item), cost = e ? calcFor(e, x.qty).now.total : x.costAt; return { x, e, cost, gain: x.final - cost, rate: (x.final - cost) / x.final }; }
   const latest = () => { const m = new Map(); S.work.deals.forEach(x => { const o = m.get(x.item); if (!o || x.date > o.date) m.set(x.item, x); }); return [...m.values()]; };
-  function guess(e, cost) {
+  function guess(e, cost, to) {
     const all = latest(), own = all.find(x => x.item === e.id); if (own) return { price: own.final, from: `前回 ${jdate(own.date)}${own.qty ? `・${own.qty.toLocaleString()}本` : ''}` };
+    const m = ctx.master.last((e.custom && e.custom.no) || e.name, to); if (m) return { price: Math.round(m.final), from: `登録した単価${m.date ? ` ${jdate(m.date)}` : ''}${m.qty ? `・${m.qty.toLocaleString()}本` : ''}` };
     const g = C.expect(all.map(dealRow).filter(r => r.e).map(r => ({ name: r.e.name, od: r.e.pipe.od, len: r.e.pipe.len, mat: r.e.pipe.mat, bends: r.e.spec.bends, ratio: r.x.final / r.cost })), { ...e.pipe, bends: e.spec.bends }, cost);
     return g && { price: g.price, from: `似た ${g.used[0]}${g.used.length > 1 ? `ほか${g.used.length - 1}件` : ''} から` };
   }
-  function hintPrice(e, cost, i, unit) { const g = e && guess(e, cost); return !g ? '' : `<p>${esc(g.from)}　${g.price === Math.round(unit) ? `${yen(g.price)}と同じ` : `<button class="txt" id="lg-${i}" data-act="useguess" data-i="${i}" data-v="${g.price}">${yen(g.price)}にする</button>`}</p>`; }
+  function hintPrice(e, cost, i, unit, to) { const g = e && guess(e, cost, to); return !g ? '' : `<p>${esc(g.from)}　${g.price === Math.round(unit) ? `${yen(g.price)}と同じ` : `<button class="txt" id="lg-${i}" data-act="useguess" data-i="${i}" data-v="${g.price}">${yen(g.price)}にする</button>`}</p>`; }
   function follow(n, keys) { if (n.at !== U.id && entry(U.id) && keys.every(k => n[k] == null)) n.item = n.at = U.id; if (!entry(n.item)) n.item = ''; return n; }
   function vDeal() {
     const n = follow(U.deal ||= { date: today() }, ['qty', 'ours', 'their', 'final']), e = entry(n.item), all = S.work.deals.map(dealRow), rs = (U.old ? all : latest().map(dealRow)).sort((a, b) => a.rate - b.rate), avg = rs.length ? rs.reduce((s, r) => s + r.rate, 0) / rs.length : 0, top = Math.max(0.01, ...rs.map(r => Math.abs(r.rate))), older = all.length - latest().length, wait = waiting4();
@@ -325,21 +328,27 @@
       <p class="n" style="margin-top:16px"><button type="button" class="btn" data-act="closenew">やめる</button></p>`;
   }
   function make(e, q = {}) { let id; S.change(w => { id = addItem(w, e, q); }); go('cost', id); }
+  function draft(e, q = {}) {
+    const x = e.custom, pick = (k, v) => q[k] ?? v, picks = {}, lost = [];
+    const item = x ? structuredClone(x) : { base: e.it.code, pipe: { mat: e.it.pipe.mat, od: e.it.pipe.od, t: e.it.pipe.t, len: e.it.pipe.len }, spec: structuredClone({ bends: e.spec.bends, R: e.spec.R, painted: e.spec.painted, tack: tackOf(e), welds: e.spec.welds, parts: e.spec.parts }), qty: e.qty, price: null };
+    const od0 = item.pipe.od; delete item.todo; item.id = ''; item.name = q.name || e.name + ' の変更案'; if (q.no) item.no = q.no; else delete item.no; if ('qty' in q) item.qty = q.qty;
+    item.pipe = { mat: pick('mat', item.pipe.mat) || item.pipe.mat, od: pick('od', od0), t: pick('t', item.pipe.t), len: pick('len', item.pipe.len) };
+    item.spec.bends = pick('bends', item.spec.bends); item.spec.welds.forEach(k => { if (Math.abs(k.od - od0) < 0.05) k.od = item.pipe.od; });
+    if (item.pipe.t * 2 >= item.pipe.od) item.pipe.t = Math.round(item.pipe.od * 10 / 4) / 10;
+    if (q.parts) item.spec.parts = structuredClone(q.parts); if (q.painted != null) item.spec.painted = q.painted; if (q.R) item.spec.R = q.R;
+    if (['mat', 'od', 't'].some(k => item.pipe[k] !== e.pipe[k]) && x && item.price != null) { item.price = null; lost.push('price'); }
+    if (x && S.work.picks[e.id]) {
+      const shape = o => JSON.stringify([o.pipe.mat, o.pipe.od, o.pipe.t, o.pipe.len, o.spec.bends, o.spec.R ?? null, !!o.spec.painted]), same = shape(item) === shape(e), parts = JSON.stringify(item.spec.parts) === JSON.stringify(e.spec.parts);
+      Object.entries(structuredClone(S.work.picks[e.id])).forEach(([k, v]) => { if (typeof v === 'object' && !/^(p1h|tack|air)\d/.test(k) && !(/^part\d/.test(k) ? parts : same)) lost.push(k); else picks[k] = v; });
+    }
+    const it = asEntry(item).it; Object.entries(q.fix || {}).forEach(([k, v]) => ctx.heir.H.set(item, it, picks, k, v));
+    return { item, picks, lost };
+  }
+  const readOf = q => [...(q.parts ? ['parts'] : []), ...(q.painted != null ? ['painted'] : []), ...(q.R ? ['R'] : [])];
   function addItem(w, e, q = {}) {
-      const id = S.nextId('n'), x = e.custom, pick = (k, v) => q[k] ?? v;
-      const item = x ? structuredClone(x) : { base: e.it.code, pipe: { mat: e.it.pipe.mat, od: e.it.pipe.od, t: e.it.pipe.t, len: e.it.pipe.len }, spec: structuredClone({ bends: e.spec.bends, R: e.spec.R, painted: e.spec.painted, tack: tackOf(e), welds: e.spec.welds, parts: e.spec.parts }), qty: e.qty, price: null };
-      const od0 = item.pipe.od; Object.assign(item, { id, name: q.name || e.name + ' の変更案' }); if (q.no) item.no = q.no; else delete item.no; if ('qty' in q) item.qty = q.qty;
-      item.pipe = { mat: pick('mat', item.pipe.mat) || item.pipe.mat, od: pick('od', od0), t: pick('t', item.pipe.t), len: pick('len', item.pipe.len) };
-      item.spec.bends = pick('bends', item.spec.bends); item.spec.welds.forEach(k => { if (Math.abs(k.od - od0) < 0.05) k.od = item.pipe.od; });
-      if (item.pipe.t * 2 >= item.pipe.od) item.pipe.t = Math.round(item.pipe.od * 10 / 4) / 10;
-      if (q.parts) item.spec.parts = structuredClone(q.parts); if (q.painted != null) item.spec.painted = q.painted; if (q.R) item.spec.R = q.R;
-      w.items.push(item); if (q.drawing) w.drawings[id] = q.drawing; S.dropped = 0;
-      if (['mat', 'od', 't'].some(k => item.pipe[k] !== e.pipe[k]) && x && item.price != null) { item.price = null; S.dropped++; }
-      if (x && w.picks[e.id]) {
-        const shape = o => JSON.stringify([o.pipe.mat, o.pipe.od, o.pipe.t, o.pipe.len, o.spec.bends, o.spec.R ?? null, !!o.spec.painted]), same = shape(item) === shape(e), parts = JSON.stringify(item.spec.parts) === JSON.stringify(e.spec.parts), p = structuredClone(w.picks[e.id]);
-        Object.keys(p).forEach(k => { if (typeof p[k] === 'object' && !(/^part\d/.test(k) ? parts : same)) { delete p[k]; S.dropped++; } }); if (Object.keys(p).length) w.picks[id] = p;
-      }
-      return id;
+    const { item, picks, lost } = draft(e, q), id = S.nextId('n'), h = ctx.heir; Object.assign(item, { id, todo: q.todo || h.H.ask(h.H.keys(C, h.T(), asEntry(item)), readOf(q)) });
+    w.items.push(item); if (q.drawing) w.drawings[id] = q.drawing; if (Object.keys(picks).length) w.picks[id] = picks; S.dropped = lost.length;
+    return id;
   }
   const custom = (w = S.work) => w.items.find(x => x.id === U.id), quote = (w = S.work) => w.quotes.find(x => x.id === U.quote);
   function dropPick(w, name, i, only) {
@@ -354,13 +363,14 @@
     make: t => { $('#new').close(); make(entry(t.dataset.v), U.newq); }, copy: () => { make(entry(U.id)); const n = $('#f-name'); n.focus(); n.select(); },
     pick: t => S.change(w => { const p = w.picks[U.id] ||= {}; if (t.dataset.v === 'a') delete p[t.dataset.k]; else p[t.dataset.k] = 'b'; if (!Object.keys(p).length) delete w.picks[U.id]; }),
     allb: () => { S.change(w => { const p = w.picks[U.id] ||= {}; calc(entry(U.id)).rows.forEach(r => { if (Math.abs(diff(r)) >= 0.5) p[r.key] = 'b'; }); }); toast('図面・表の値にしました', true); },
-    clear: () => { S.change(w => { delete w.picks[U.id]; }); toast('戻しました', true); },
+    clear: () => { S.change(w => { const p = Object.keys(w.picks[U.id] || {}), h = ctx.heir; h.again(custom(w), [['hole', /^p1h/], ['tack', /^tack/], ['test', /^(leak|air)/]].filter(([, re]) => p.some(k => re.test(k))).map(q => q[0])); delete w.picks[U.id]; }); toast('戻しました', true); },
     unover: () => S.change(w => { delete w.spec[U.id]; }),
     jump: t => { const r = $('#r-' + t.dataset.v); r.scrollIntoView({ block: 'center' }); const b = r.querySelector('button,input'); if (b) b.focus({ preventScroll: true }); return STAY; },
     addpart: () => { S.change(w => { custom(w).spec.parts.push(['', 1]); }); U.focus = 'p-c' + (custom().spec.parts.length - 1); }, delpart: t => S.change(w => { custom(w).spec.parts.splice(+t.dataset.i, 1); dropPick(w, 'part', +t.dataset.i); }),
-    addweld: () => { S.change(w => { const x = custom(w); x.spec.welds.push({ od: x.pipe.od, n: 1 }); }); U.focus = 'w-h' + (custom().spec.welds.length - 1); }, delweld: t => S.change(w => { custom(w).spec.welds.splice(+t.dataset.i, 1); ['weld', 'wtack'].forEach(n => dropPick(w, n, +t.dataset.i)); }),
+    addweld: () => { S.change(w => { const x = custom(w); x.spec.welds.push({ od: x.pipe.od, n: 1 }); }); U.focus = 'w-h' + (custom().spec.welds.length - 1); }, delweld: t => S.change(w => { const x = custom(w), i = +t.dataset.i; x.spec.welds.splice(i, 1); if (x.todo) x.todo = x.todo.filter(k => k !== 'weld' + i).map(k => /^weld/.test(k) && +k.slice(4) > i ? 'weld' + (k.slice(4) - 1) : k); ['weld', 'wtack'].forEach(n => dropPick(w, n, +t.dataset.i)); }),
     delitem: () => { const n = custom().name; S.change(w => { w.items = w.items.filter(x => x.id !== U.id); delete w.picks[U.id]; delete w.drawings[U.id]; delete w.lots[U.id]; delete w.inspect[U.id]; delete w.plans[U.id]; delete w.make[U.id]; }); go('list'); toast(`${n} を削除しました`, true); },
     toquote: () => {
+      const no = ctx.heir.hold(entry(U.id)); if (no) { U.focus = 'hr-' + ctx.heir.todo(entry(U.id))[0]; return void toast(no, false, 6000); }
       const open = S.work.quotes.filter(x => !x.sent), q0 = open.find(x => x.id === U.quote) || open[0], had = q0 && q0.lines.some(l => l.item === U.id);
       if (had) { go('quote', q0.id); toast(`${entry(U.id).name} は、この見積書にもう入っています`); return STAY; }
       S.change(w => { const q = q0 ? w.quotes.find(x => x.id === q0.id) : newQuote(w); U.quote = q.id; addLine(q, U.id); }); go('quote', U.quote); toast(`${q0 && q0.to ? `${q0.to}の` : q0 ? '' : '新しい'}見積書に入れました`, true);
@@ -372,7 +382,7 @@
     torule: () => { U.kind = 'rules'; go('price'); $('#ru-cut-setup').focus(); },
     qsent: () => { const on = !quote().sent; S.change(w => { const q = quote(w); if (on) q.sent = today(); else delete q.sent; }); toast(on ? '出した日を記録しました。返事が来たら「決まった単価」を入れてください' : '戻しました', true); },
     nodue: () => { S.change(w => { delete quote(w).ask; }); },
-    qreply: () => { navigator.clipboard.writeText(replyText(quote())).then(() => toast('返信文をコピーしました。メールに貼り付けて、見積書のPDFを付けてください', false, 6000), () => toast('コピーできませんでした')); return STAY; },
+    qreply: () => { copyText(replyText(quote())).then(() => toast('返信文をコピーしました。メールに貼り付けて、見積書のPDFを付けてください', false, 6000), () => toast('コピーできませんでした')); return STAY; },
     useguess: t => S.change(w => { const l = quote(w).lines[+t.dataset.i], e = entry(l.item); l.unit = +t.dataset.v; delete l.by; if (e) l.costAt = calcFor(e, l.qty).now.total; }),
     adddeal: () => {
       const n = U.deal, e = entry(n.item); if (!e) { U.focus = 'd-item'; return void toast('品番を選んでください'); } if (!n.final) { U.focus = 'd-final'; return void toast('決まった単価を入れてください'); } if (!n.date) return void toast('日付を入れてください');
@@ -387,10 +397,10 @@
     pickprice: () => { pickFile('price', '.xlsx,.xlsm'); return STAY; }, kind: t => { U.kind = t.dataset.v; U.only = false; U.pf = ''; U.padd = {}; }, priceback: t => changePrice(U.kind, [{ code: t.dataset.v, price: null }], '手入力'),
     addprice: () => { const a = U.padd, pipe = U.kind === 'pipes', code = String(a.code || '').normalize('NFKC').trim(); if (!code || !a.price || (pipe && (!a.mat || !a.od || !a.t))) return void toast('すべての欄を入れてください'); if (nowOf(U.kind, code) != null) return void toast('同じ品番がすでにあります。上の表で単価を直してください'); if (pipe && a.t * 2 >= a.od) return void toast('肉厚が外径の半分以上になっています'); changePrice(U.kind, [pipe ? { code, price: a.price, mat: a.mat, od: a.od, t: a.t, sup: '' } : { code, price: a.price }], '手入力'); U.padd = {}; },
     closeimp: () => { $('#imp').close(); }, applyimp: () => { const m = U.imp, list = m.changed.concat(m.news).filter(r => !m.off.has(r.code)).map(({ from, ...r }) => r); $('#imp').close(); U.kind = m.kind; changePrice(m.kind, list, m.file); },
-    undo: () => undo(), reload: () => { S.leaving = true; location.reload(); return STAY; },
+    undo: () => undo(),
     csv: () => { const e = entry(U.id), c = calc(e); csv(`原価_${e.name}`, [['区分', '工程', '計算書 円', '図面・表 円', '使う金額 円', '1本の時間 秒', '出どころ'], ...c.rows.map(r => { const p = c.picks[r.key], hand = p && typeof p === 'object'; return [GROUPS.find(g => g[0] === r.group)[1], r.label, r.a ? r.a.amount.toFixed(2) : '', r.b ? r.b.amount.toFixed(2) : '', C.used(r, p, c.def).amount.toFixed(2), r.unit === '分' && C.used(r, p, c.def).min != null ? (C.used(r, p, c.def).min * 60 * (1 + (C.used(r, p, c.def).from === 'a' ? 0 : r.up || 0))).toFixed(1) : '', hand ? '手入力' : (p || c.def) === 'a' ? '計算書' : r.b ? srcText(r.b) : '']; }), ['運賃・梱包材', '', c.a ? c.a.freight.toFixed(2) : '', c.b.freight.toFixed(2), c.now.freight.toFixed(2), '', ''], ['原価', '', c.a ? c.a.total.toFixed(2) : '', c.b.total.toFixed(2), c.now.total.toFixed(2), C.times(c.rows, c.picks, c.def).full.toFixed(1), '']]); return STAY; },
     csvall: () => { csv('品番の原価', [['品番', '材質', '外径', '肉厚', '長さ', '計算書 円', '図面・表 円', '使う原価 円', '1本の時間 秒'], ...entries().map(e => { const c = calc(e); return [e.name, e.pipe.mat, e.pipe.od, e.pipe.t, e.pipe.len, c.a ? c.a.total.toFixed(2) : '', c.b.total.toFixed(2), c.now.total.toFixed(2), C.times(c.rows, c.picks, c.def).full.toFixed(1)]; })]); return STAY; },
-    view: t => { const c = t.dataset.v; openView(c + ' の図面', noDraw ? [''] : [`img/${encodeURIComponent(c)}.png`]); return STAY; },
+    view: t => { const c = t.dataset.v; openView(c + ' の図面', noDraw ? [''] : [`img/${encodeURIComponent(c)}.png`, ...morePages(c).map(n => 'drawings/' + encodeURIComponent(n))]); return STAY; },
     zoom: t => { zoom(+t.dataset.v); return STAY; }, closeview: () => { $('#view').close(); return STAY; }
   };
   const SET = {
@@ -398,12 +408,12 @@
     askdone: (k, i, v) => S.change(w => { ((w.asks[k] ||= {})[i] ||= {}).done = v; }), askmemo: (k, i, v) => S.change(w => { ((w.asks[k] ||= {})[i] ||= {}).memo = v; }),
     over: (k, i, v) => S.change(w => { (w.spec[U.id] ||= {})[k] = v; const o = D0.items.find(x => x.code === U.id).spec; if (o[k] === v) delete w.spec[U.id][k]; if (!Object.keys(w.spec[U.id]).length) delete w.spec[U.id]; }),
     price: (k, i, v) => { if (v == null && firstOf(U.kind, k) == null) return '単価を入れてください'; changePrice(U.kind, [{ code: k, price: v }], '手入力'); }, only: (k, i, v) => { U.only = v; }, padd: (k, i, v) => { U.padd[k] = v; }, impoff: (k, i, v) => { v ? U.imp.off.delete(k) : U.imp.off.add(k); },
-    pipe: (k, i, v) => { const p = { ...custom().pipe, [k]: v }; if (p.t * 2 >= p.od) return '肉厚が外径の半分以上になっています'; S.change(w => { const x = custom(w), old = x.pipe.od; x.pipe[k] = v; x.pipeCode = null; if (k === 'od') x.spec.welds.forEach(q => { if (Math.abs(q.od - old) < 0.05) q.od = v; }); }); },
-    spec: (k, i, v) => S.change(w => { custom(w).spec[k] = v; }), x: (k, i, v) => S.change(w => { custom(w)[k] = v; }),
+    pipe: (k, i, v) => { const p = { ...custom().pipe, [k]: v }; if (p.t * 2 >= p.od) return '肉厚が外径の半分以上になっています'; S.change(w => { const x = custom(w), old = x.pipe.od; x.pipe[k] = v; x.pipeCode = null; if (k === 'od') x.spec.welds.forEach(q => { if (Math.abs(q.od - old) < 0.05) q.od = v; }); if (k === 'od' || k === 'len') ctx.heir.again(x, ctx.heir.H.SIZE); }); },
+    spec: (k, i, v) => S.change(w => { custom(w).spec[k] = v; if (k === 'bends') ctx.heir.again(custom(w), ctx.heir.H.SIZE); else ctx.heir.seen(custom(w), [k]); }), x: (k, i, v) => S.change(w => { custom(w)[k] = v; ctx.heir.seen(custom(w), [{ kilnN: 'kiln', hangerN: 'hanger', packMin: 'pack' }[k]]); }),
     part: (k, i, v) => S.change(w => { const p = custom(w).spec.parts[i]; if (+k === 0) { p[0] = String(v || '').normalize('NFKC').trim(); p.length = 2; } else if (+k === 2 && v == null) p.length = 2; else p[k] = v; }),
-    weld: (k, i, v) => S.change(w => { const q = custom(w).spec.welds[i]; if (k === 'how' && v === 'co2') delete q.how; else q[k] = v; if (k === 'how') ['weld', 'wtack'].forEach(n => dropPick(w, n, +i, true)); }),
-    tack: (k, i, v) => S.change(w => { custom(w).spec.tack = v; }), painted: (k, i, v) => S.change(w => { custom(w).spec.painted = v === '1'; }),
-    q: (k, i, v) => { if (k === 'due' && (v = dayIn(v)) == null) return DAYNG; S.change(w => { const q = quote(w); q[k] = v ?? ''; if (k === 'due') delete q.ask; }); }, addline: (k, i, v) => { if (!v) return void (U.typed = null); const p = itemOf(v, 'addline'); if (p.err) return p.err; S.change(w => addLine(quote(w), p.id)); },
+    weld: (k, i, v) => S.change(w => { const q = custom(w).spec.welds[i]; if (k === 'how' && v === 'co2') delete q.how; else q[k] = v; if (k === 'n') ctx.heir.seen(custom(w), ['weld' + i]); if (k === 'how') ['weld', 'wtack'].forEach(n => dropPick(w, n, +i, true)); }),
+    tack: (k, i, v) => S.change(w => { custom(w).spec.tack = v; ctx.heir.again(custom(w), ['tack']); }), painted: (k, i, v) => S.change(w => { custom(w).spec.painted = v === '1'; ctx.heir.seen(custom(w), ['painted']); ctx.heir.again(custom(w), ['hanger']); }),
+    q: (k, i, v) => { if (k === 'due' && (v = dayIn(v)) == null) return DAYNG; S.change(w => { const q = quote(w); q[k] = v ?? ''; if (k === 'due') delete q.ask; }); }, addline: (k, i, v) => { if (!v) return void (U.typed = null); const p = itemOf(v, 'addline'); if (p.err) return p.err; const no = ctx.heir.hold(entry(p.id)); if (no) return no; S.change(w => addLine(quote(w), p.id)); },
     line: (k, i, v) => S.change(w => { const l = quote(w).lines[i], e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; if (k === 'add') l.unit = Math.max(1, Math.round((Math.round(cost) || cost) * (1 + v / 100))); else l[k] = v; if (k !== 'qty') { l.costAt = cost; delete l.by; } }),
     qall: (k, i, v) => { if (v == null) return; S.change(w => { quote(w).lines.forEach(l => { const e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; l.unit = Math.max(1, Math.round((Math.round(cost) || cost) * (1 + v / 100))); l.costAt = cost; delete l.by; }); }); toast(`${quote().lines.length}行に${v}%の上乗せを付けました`, true); },
     tb: (k, i, v) => { U.table = v; U.bends = 1; U.edit = null; }, bd: (k, i, v) => { U.bends = +v; U.edit = null; },
@@ -455,7 +465,7 @@
     if (e.key === 'Escape' && (U.edit || U.mrow)) { U.edit = U.mrow = null; refresh(draw); }
     if (e.key === 'Enter' && e.target.closest && e.target.closest('dialog') && e.target.tagName === 'INPUT') e.preventDefault(), e.target.blur();
   });
-  function undo() { if (S.undo()) { if (U.view === 'cost' && !entry(U.id)) U.id = D0.items[0].code; toast('元に戻しました'); } else toast('戻せる変更はありません'); }
+  function undo() { const r = S.undo(); if (r === 'taken') toast('ほかの人が続きを直しているので、戻せません', false, 5000); else if (r) { if (U.view === 'cost' && !entry(U.id)) U.id = D0.items[0].code; toast('元に戻しました'); } else toast('戻せる変更はありません'); }
   function openView(name, list) { U.pages = { list, i: 0 }; $('#vname').textContent = name; $('#vpages').hidden = list.length < 2; $('#view').showModal(); showPage(0); }
   function showPage(i) { const p = U.pages; p.i = Math.min(p.list.length - 1, Math.max(0, i)); const im = $('#vimg'); if (p.list[p.i]) im.src = p.list[p.i]; else im.removeAttribute('src'); $('#vp').textContent = `${p.i + 1} / ${p.list.length}`; U.zoom = 1; zoom(0); $('#vbox').scrollTo(0, 0); }
   const box = $('#vbox');
@@ -464,16 +474,22 @@
   box.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, l: box.scrollLeft, t: box.scrollTop }; box.setPointerCapture(e.pointerId); });
   box.addEventListener('pointermove', e => { if (drag) { box.scrollLeft = drag.l - (e.clientX - drag.x); box.scrollTop = drag.t - (e.clientY - drag.y); } });
   ['pointerup', 'pointercancel'].forEach(n => box.addEventListener(n, () => { drag = null; }));
+  async function copyText(s) {
+    if (navigator.clipboard) return navigator.clipboard.writeText(s); const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove(); if (!ok) throw new Error();
+  }
   function csv(name, rows) {
     const q = v => { let s = String(v ?? ''); if (/^[=+\-@\t]/.test(s) && !isFinite(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
     a.download = name.replace(/[\\/:*?"<>|]/g, '_') + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
-  const clash = $('#clash'); clash.addEventListener('cancel', e => e.preventDefault()); clash.addEventListener('close', () => { if (S.status === 'conflict') clash.showModal(); });
   let toastT; const untoast = () => { clearTimeout(toastT); const t = $('#toast'); if (t.matches(':popover-open')) t.hidePopover(); };
   function toast(msg, canUndo, ms) { canUndo = canUndo && S.fresh; untoast(); const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${canUndo ? '<button class="txt" data-act="undo">元に戻す</button>' : ''}`; t.showPopover(); const sb = $('#status').getBoundingClientRect(); if (sb.right > 0) { t.style.setProperty('--r', Math.max(14, innerWidth - sb.right) + 'px'); t.style.setProperty('--t', Math.max(6, sb.top + sb.height / 2 - t.offsetHeight / 2) + 'px'); } toastT = setTimeout(untoast, ms || (canUndo ? 7000 : 3500)); }
   S.onChange = () => { if ($('#toast [data-act=undo]')) untoast(); };
-  S.onStatus = () => { const s = $('#status'), m = { saved: S.at ? `${S.at.getHours()}:${String(S.at.getMinutes()).padStart(2, '0')} に保存しました` : '', saving: '保存しています', error: '保存できていません。自動でやり直します', conflict: '保存できていません' }; if (S.status === 'conflict' && !clash.open) clash.showModal(); s.innerHTML = m[S.status]; s.classList.toggle('bad', S.status === 'error' || S.status === 'conflict'); };
+  S.onStatus = () => { const s = $('#status'), bad = S.status === 'error' || S.off, m = { saved: S.at ? `${S.at.getHours()}:${String(S.at.getMinutes()).padStart(2, '0')} に保存しました` : '', saving: '保存しています', error: S.why || '保存できていません。自動でやり直します' }; s.innerHTML = S.off && S.status === 'saved' ? 'つながっていません。自動でやり直します' : esc(m[S.status]).replace('。', '。<wbr>'); s.classList.toggle('bad', !!bad); };
+  let ime = false; addEventListener('compositionstart', () => { ime = true; }, true); addEventListener('compositionend', () => { ime = false; }, true);
+  S.where = () => decodeURIComponent(location.hash.slice(1));
+  S.busy = () => ime || !!document.querySelector('#new[open],#imp[open]') || [...main.querySelectorAll('input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=search]),textarea')].some(t => t.value !== t.defaultValue);
+  S.onSync = other => { if (other) { if (U.view === 'cost' && !entry(U.id)) U.id = D0.items[0].code; if (U.view !== 'team') refresh(draw); else nav(); } if (ctx.bar) ctx.bar(); };
   Object.assign(VIEW, { list: vList, cost: vCost, quote: vQuote, deal: vDeal, price: vPrice }); OWN.rules = vRules;
   const draw = () => { if (LEAVE.now && LEAVE.now !== U.view) { LEAVE[LEAVE.now] && LEAVE[LEAVE.now](); } LEAVE.now = U.view; VIEW[U.view](); nav(); };
   function refresh(f) {
@@ -484,19 +500,19 @@
   function nav() {
     const n = HOOK.count ? HOOK.count() : 0, cnt = { arrive: [n, '確かめていない図面'], quote: [S.work.quotes.filter(q => q.lines.length && !q.sent).length, '出していない見積書'], deal: [waiting4().length, '返事を待っている見積書'] };
     const b = ([k, t], i) => `<button id="nav-${k}" data-act="nav" data-v="${k}" ${k === U.view ? 'aria-current="page"' : ''}>${i == null ? '' : `<i>${i + 1}</i>`}${t}${cnt[k] && cnt[k][0] ? `<em title="${cnt[k][1]}" aria-label="${cnt[k][1]} ${cnt[k][0]}件">${cnt[k][0]}</em>` : ''}</button>`;
-    $('#nav').innerHTML = `<ol class="flow">${FLOW.map((v, i) => `<li>${b(v, i)}</li>`).join('')}</ol><div class="more">${MORE.map(v => b(v)).join('')}</div>`; document.title = (n ? `(${n}) ` : '') + '原価・見積｜見本';
+    $('#nav').innerHTML = `<ol class="flow">${FLOW.map((v, i) => `<li>${b(v, i)}</li>`).join('')}</ol><div class="more">${MORE.map(v => b(v)).join('')}</div>`; document.title = (n ? `(${n}) ` : '') + '原価・見積｜見本'; if (ctx.bar) ctx.bar();
   }
   const gs = $('#gs'), gsl = $('#gsl');
   function seek() {
     const q = word(gs.value), hit = s => String(s || '').normalize('NFKC').toLowerCase().includes(q); if (!q) { gsl.hidden = true; return; }
     const G = [['品番', entries().reverse().filter(e => hits(e, q)).map(e => ({ v: 'cost/' + e.id, name: e.name, sub: `${e.pipe.mat}　${dims(e.pipe)}`, side: yen(calc(e).now.total) }))],
       ['見積書', S.work.quotes.filter(k => hit([k.to, k.no, k.person, k.subject, ...k.lines.map(l => l.name)].join(' '))).map(k => ({ v: 'quote/' + k.id, name: k.to || '宛先なし', sub: `${k.no || ''}　${k.lines.length}件`, side: stage(k) }))],
-      ['届いた図面', HOOK.seek ? HOOK.seek(hit) : []]].filter(g => g[1].length);
+      ['登録した品番', HOOK.mseek(q)], ['届いた図面', HOOK.seek ? HOOK.seek(hit) : []]].filter(g => g[1].length);
     gsl.innerHTML = G.map(([t, l]) => `<p>${t}${l.length > 6 ? `　${l.length.toLocaleString()}件のうち6件` : ''}</p>${l.slice(0, 6).map(r => `<button type="button" data-act="seek" data-v="${esc(r.v)}"><b>${esc(r.name)}</b><small>${esc(r.sub)}</small><span class="sub">${esc(r.side)}</span></button>`).join('')}`).join('') || '<p style="padding-bottom:12px">見つかりません</p>';
     gsl.hidden = false; const f = gsl.querySelector('button'); if (f) f.classList.add('on');
   }
   const unseek = () => { gsl.hidden = true; gs.value = ''; };
-  ACT.seek = t => { const v = t.dataset.v, i = v.indexOf('/'), view = v.slice(0, i), id = v.slice(i + 1); unseek(); gs.blur(); if (view === 'arrive') return ACT.totodo(t); go(view, id); return STAY; };
+  ACT.seek = t => { const v = t.dataset.v, i = v.indexOf('/'), view = v.slice(0, i), id = v.slice(i + 1); unseek(); gs.blur(); if (view === 'arrive') return ACT.totodo(t); if (view === 'master') return ACT.mstart({ dataset: { v: id } }); go(view, id); return STAY; };
   gs.addEventListener('focus', seek); gs.addEventListener('input', e => { if (!e.isComposing) seek(); });
   gs.addEventListener('keydown', e => {
     if (e.isComposing) return; const l = [...gsl.querySelectorAll('button')], i = l.findIndex(b => b.classList.contains('on'));
@@ -512,7 +528,7 @@
     if (decodeURIComponent(location.hash) !== h) history.pushState(null, '', h); render(); scrollTo(0, 0);
   }
   function fromHash() { const [v, i] = decodeURIComponent(location.hash.slice(1)).split('/'); U.view = VIEW[v] ? v : 'list'; if (v === 'cost' && i && entry(i)) U.id = i; if (v === 'quote' && i) U.quote = i; U.edit = null; render(); }
-  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, go, refresh, draw, render, csv, pickFile, post, toast, untoast, today, jdate, dayIn, dayText, DAYNG, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav, places, placeOf, plansOf, chosen, runOf, dealRow, follow, shape, noDrawOf: code => `img/${encodeURIComponent(code)}.png` };
+  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, draft, asEntry, readOf, go, refresh, draw, render, csv, pickFile, post, toast, untoast, today, jdate, dayIn, dayText, DAYNG, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav, places, placeOf, plansOf, chosen, runOf, dealRow, follow, shape, noDrawOf: code => `img/${encodeURIComponent(code)}.png` };
   (window.Mods || []).forEach(f => f(ctx));
   addEventListener('popstate', fromHash); fromHash();
 })();
