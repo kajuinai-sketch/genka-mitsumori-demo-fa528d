@@ -167,8 +167,8 @@
     const pl = pipeOf(D, it, pipe, ch && ch.pipeCode), w0 = pipeWeight(it.pipe) * SCRAP, w1 = pipeWeight(pipe) * SCRAP;
     const own = ch && ch.price != null, price = own ? ch.price : pl ? kgPrice(pl) : it.pipe.price, r1 = v => Math.round(v * 10) / 10;
     const upd = (a, b) => a != null && a !== b ? '　単価を更新 ' + r1(a) + '→' + r1(b) + '円' : '';
-    push('material', 'material', '鋼管　' + pipe.mat, { amount: w0 * it.pipe.price, text: w0.toFixed(3) + 'kg × ' + it.pipe.price + '円' },
-      { amount: w1 * price, text: w1.toFixed(3) + 'kg × ' + r1(price) + '円', ...(own ? { src: 'hand', ref: '単価は手入力' } : pl ? { src: 'table', ref: '鋼管の表 ' + pl.code + (pl.first != null ? upd(firstPrice(pl), kgPrice(pl)) : ''), code: pl.code, ask: !!pl.ask } : { src: 'base', ref: '表にない寸法。単価は元の品番と同じ' }) });
+    push('material', 'material', '鋼管　' + pipe.mat, { amount: w0 * it.pipe.price, kg: w0, text: w0.toFixed(3) + 'kg × ' + it.pipe.price + '円' },
+      { amount: w1 * price, kg: w1, text: w1.toFixed(3) + 'kg × ' + r1(price) + '円', ...(own ? { src: 'hand', ref: '単価は手入力' } : pl ? { src: 'table', ref: '鋼管の表 ' + pl.code + (pl.first != null ? upd(firstPrice(pl), kgPrice(pl)) : ''), code: pl.code, ask: !!pl.ask } : { src: 'base', ref: '表にない寸法。単価は元の品番と同じ' }) });
     const np = Math.max(ch ? 0 : it.parts.length, spec.parts.length);
     for (let i = 0; i < np; i++) {
       const s = it.parts[i], d = spec.parts[i], lp = d && D.parts[d[0]], pr = d && (d[2] ?? lp);
@@ -208,11 +208,33 @@
       spec.painted ? { amount: hn * hc * uh, text: hc + '円 × ' + hn + 'ハンガー', ...from(hn, h.n, '塗装の行') } : { amount: 0, text: '塗装の指示なし', src: 'drawing', ref: '図面の色指定' }, '円', spec.painted ? 'paint' : undefined);
     else if (ch && spec.painted) push('paint', 'surface', '塗装', null, { amount: 0, src: 'none', table: '塗装', why: 'ハンガー数が未入力' });
     push('packing', 'packing', '梱包', { min: pk.min, amount: pk.min * CHARGE * PACK_RATE, ref: '梱包の行' }, { min: pm, amount: pm * R.charge * PACK_RATE, ...from(pm, pk.min, '梱包の行') }, '分');
-    if (lot > 0 && D.rule) {
-      const ks = [...new Set(out.filter(r => r.proc && r.b && r.b.src !== 'none').map(r => r.proc))].filter(k => D.rule.proc[k].setup > 0), min = ks.reduce((s, k) => s + D.rule.proc[k].setup, 0);
-      if (min) push('setup', 'setup', '段取り', null, { amount: ks.reduce((s, k) => s + D.rule.proc[k].setup * (R.charge + mach(k)), 0) / lot, setup: min, text: min + '分 ÷ ' + lot.toLocaleString('ja-JP') + '本', src: 'rule', ref: ks.map(k => D.rule.proc[k].name + D.rule.proc[k].setup + '分').join('、') });
-    }
+    const st = setupOf(D, out, lot, R.charge); if (st) out.push(st);
     return out;
+  }
+  function setupOf(D, list, lot, charge) {
+    if (!(lot > 0 && D.rule)) return null;
+    const P = D.rule.proc, ks = [...new Set(list.filter(r => r.proc && r.b && r.b.src !== 'none').map(r => r.proc))].filter(k => P[k].setup > 0), min = ks.reduce((s, k) => s + P[k].setup, 0);
+    return min ? { key: 'setup', group: 'setup', label: '段取り', unit: '円', charge, up: 0, mach: 0, a: null, b: { amount: ks.reduce((s, k) => s + P[k].setup * (charge + P[k].mach), 0) / lot, setup: min, text: min + '分 ÷ ' + lot.toLocaleString('ja-JP') + '本', src: 'rule', ref: ks.map(k => P[k].name + P[k].setup + '分').join('、') } } : null;
+  }
+  const WHAT = { cut: { name: '切断・面取り', on: r => r.key === 'cut' || r.key === 'chamfer' }, bend: { name: '曲げ', on: r => r.key === 'bend' }, weld: { name: '溶接・検査', on: r => r.group === 'weld' },
+    surface: { name: 'パーカー・塗装', on: r => r.group === 'surface' }, all: { name: '材料から塗装まで全部', on: r => ['material', 'parts', 'proc1', 'weld', 'surface'].includes(r.group) } };
+  function outsidePrice(rs, picks, def, plan, place) {
+    if (plan.price != null) return plan.price; if (!place.rate) return null; let s = 0;
+    for (const r of rs.filter(WHAT[plan.what].on)) { const u = used(r, picks[r.key], def); if (r.unit !== '分' || u.min == null) return null; s += u.min * (1 + (u.from === 'a' ? 0 : r.up || 0)) * place.rate; }
+    return s;
+  }
+  function outside(D, rs, picks, def, plan, place, lot) {
+    const W = WHAT[plan.what]; if (!rs.some(W.on)) return rs;
+    const rest = rs.filter(r => !W.on(r) && r.key !== 'setup'), charge = rs[0].charge, one = outsidePrice(rs, picks, def, plan, place), st = setupOf(D, rest, lot, charge), r1 = v => (Math.round(v * 10) / 10).toLocaleString('ja-JP');
+    const why = one == null ? '1本の値段が未入力' : place.once && !(lot > 0) ? '1回に作る本数が未入力' : '';
+    const b = why ? { amount: 0, src: 'none', table: '作る場所', why } : { amount: one + (place.once ? place.once / lot : 0), text: r1(one) + '円' + (place.once ? ' ＋ ' + place.once.toLocaleString('ja-JP') + '円 ÷ ' + lot.toLocaleString('ja-JP') + '本' : ''), src: 'place', ref: plan.price != null ? '1本の値段は入力した値' : '社内と同じ時間 × ' + r1(place.rate) + '円/分' };
+    return [...rest, { key: 'out', group: 'out', label: W.name + 'を' + place.name, unit: '円', charge, up: 0, mach: 0, a: null, b }, ...(st ? [st] : [])];
+  }
+  function crossing(f, g) {
+    const f1 = f(1), f2 = f(2), g1 = g(1), g2 = g(2), a = 2 * f2 - f1, b = 2 * g2 - g1, p = 2 * (f1 - f2), q = 2 * (g1 - g2), d = a - b, k = q - p;
+    if (Math.abs(d) < 0.005) return { type: Math.abs(k) < 0.005 ? 'same' : k < 0 ? 'always' : 'never' };
+    if (d > 0) return k <= d ? { type: 'always' } : { type: 'from', n: Math.floor(k / d + 1e-6) + 1 };
+    return k >= d ? { type: 'never' } : { type: 'upto', n: Math.ceil(k / d - 1e-6) - 1 };
   }
   function used(r, pick, def) {
     if (pick && typeof pick === 'object') return { from: 'hand', min: r.unit === '分' ? pick.hand : null, amount: r.unit === '分' ? pick.hand * (r.charge + (r.mach || 0)) * (1 + (r.up || 0)) * (r.group === 'packing' ? PACK_RATE : 1) : pick.hand };
@@ -221,8 +243,8 @@
     return k === 'a' ? { from: 'a', amount: 0 } : { from: 'b', amount: 0 };
   }
   function total(it, rs, pick, def) {
-    const g = { material: 0, parts: 0, proc1: 0, weld: 0, surface: 0, packing: 0, setup: 0 }, missing = []; let man = 0, mac = 0;
-    rs.forEach(r => { const u = used(r, pick && pick[r.key], def || 'a'); g[r.group] += u.amount; if (r.unit === '分') { const m = u.from === 'a' ? 0 : u.amount * (r.mach || 0) / (r.charge + (r.mach || 0)); mac += m; man += u.amount - m; } if (u.from === 'b' && r.b && r.b.src === 'none') missing.push(r.label); });
+    const g = { material: 0, parts: 0, proc1: 0, weld: 0, surface: 0, packing: 0, out: 0, setup: 0 }, missing = []; let man = 0, mac = 0;
+    rs.forEach(r => { const u = used(r, pick && pick[r.key], def || 'a'); g[r.group] += u.amount; if (r.unit === '分') { const m = u.from === 'a' ? 0 : u.amount * (r.mach || 0) / (r.charge + (r.mach || 0)); mac += m; man += u.amount - m; } if (u.from === 'b' && r.b && r.b.src === 'none') missing.push(r.key === 'out' ? r.label + '（' + r.b.why + '）' : r.label); });
     const base = Object.values(g).reduce((s, x) => s + x, 0);
     g.freight = base * it.freight + it.pack + base * it.safety;
     return { groups: g, base, total: base + g.freight, freight: g.freight, missing, man, mac };
@@ -277,6 +299,6 @@
     const w = nb.reduce((s, k) => s + 1 / (k.d + 0.3), 0), ratio = nb.reduce((s, k) => s + k.x.ratio / (k.d + 0.3), 0) / w;
     return { ratio, price: Math.round(cost * ratio), used: nb.map(k => k.x.name) };
   }
-  root.Calc = { times, measured, cellFor, PROCS, HOW, DAYS, LONG, withRules, machine, gap, expect, rows, used, total, withAdded, withPrices, pipesFor, pipeOf, kgPrice, similar, autoTimes, findPipe, lookup, estimate, errorOf, points, timeFor, pipeWeight, cost, fromSheet, CHARGE, PACK_RATE, SCRAP, FREIGHT, PACK_MAT, KILN, HANGER };
+  root.Calc = { WHAT, outside, outsidePrice, crossing, times, measured, cellFor, PROCS, HOW, DAYS, LONG, withRules, machine, gap, expect, rows, used, total, withAdded, withPrices, pipesFor, pipeOf, kgPrice, similar, autoTimes, findPipe, lookup, estimate, errorOf, points, timeFor, pipeWeight, cost, fromSheet, CHARGE, PACK_RATE, SCRAP, FREIGHT, PACK_MAT, KILN, HANGER };
   if (typeof module !== 'undefined') module.exports = root.Calc;
 })(typeof window !== 'undefined' ? window : globalThis);

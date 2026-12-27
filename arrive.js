@@ -1,6 +1,6 @@
 (window.Mods ||= []).push(x => {
   'use strict';
-  const { $, main, C, S, U, D, esc, yen, pct, dims, steps, entries, entry, calc, latest, inp, field, urls, openView, addItem, addLine, newQuote, go, refresh, draw, nav, pickFile, post, toast, today, jdate, VIEW, ACT, SET, PICK, HOOK, STAY } = x;
+  const { $, main, C, S, U, D, esc, yen, pct, dims, entries, entry, calc, latest, inp, field, urls, openView, addItem, addLine, newQuote, go, refresh, draw, nav, pickFile, post, toast, today, jdate, VIEW, ACT, SET, PICK, HOOK, STAY } = x;
   const IMG = '.pdf,.png,.jpg,.jpeg,.heic,.tif,.tiff,application/pdf,image/*', KIND = { mail: 'メール', fax: 'FAX', scan: 'スキャン', hand: '手で置いた図面' };
   const KEYS = [['name', '品番'], ['mat', '材質'], ['od', '外径'], ['t', '肉厚'], ['len', '長さ'], ['bends', '曲げ回数']], RANGE = { od: [6, 101.6], t: [0.5, 12], len: [20, 6000], bends: [0, 14] };
   const A = { rev: 0, items: [], busy: 0, mail: {}, folder: {}, off: false, sending: null };
@@ -19,7 +19,7 @@
     const s = S.work.arr[a.id] || {}, { v, chk } = a.old ? { v: a.old.v, chk: a.old.chk } : sort(a.fields || {}), known = S.work.senders[who(a)];
     const base = { ...v, company: known || a.company || '', qty: a.qty ?? null, year: a.year ?? null }, c = [...chk];
     if (!known && base.company) c.push('company'); if (base.qty && !a.qs) c.push('qty');
-    return { ...s, v: { ...base, ...s.v }, chk: s.chk || c, quote: s.quote ?? a.kind !== 'hand', base: s.base || (a.old && a.old.base) };
+    return { ...s, v: { ...base, ...s.v }, chk: s.chk || c, quote: s.quote ?? a.kind !== 'hand', base: [s.base, a.old && a.old.base].find(b => b && entry(b)) };
   }
   const blank = v => v == null || v === '';
   function left(s) { const ks = KEYS.map(k => k[0]); if (s.quote) ks.push('company', 'qty'); return ks.filter(k => s.chk.includes(k) && !(k === 'company' && blank(s.v.company)) || (blank(s.v[k]) && k !== 'company')); }
@@ -28,7 +28,15 @@
   const waiting = () => all().filter(a => !(S.work.arr[a.id] || {}).done);
   function before(v) { const c = canon(v.name); if (c.length < 4) return null; const l = entries().filter(e => canon((e.custom && e.custom.no) || e.name) === c); return l[l.length - 1] || null; }
   const FLAT = s => canon(s);
-  function changes(e, v) { const o = { mat: e.pipe.mat, od: e.pipe.od, t: e.pipe.t, len: e.pipe.len, bends: e.spec.bends }; return KEYS.slice(1).filter(([k]) => !blank(v[k]) && (k === 'mat' ? FLAT(o[k]) !== FLAT(v[k]) : Math.abs(o[k] - v[k]) > .001)).map(([k, t]) => ({ k, t, from: o[k], to: v[k] })); }
+  const partKey = l => l.map(p => `${canon(p[0])}×${p[1]}`).sort().join('、'), partText = l => l.length ? l.map(p => `${p[0]}×${p[1]}`).join('、') : 'なし';
+  function changes(e, v) {
+    const l = sizes(e, v), s = e.spec;
+    if (v.R != null && s.R != null && Math.abs(v.R - s.R) > .001) l.push({ k: 'R', t: '曲げR', from: s.R, to: v.R });
+    if (v.painted != null && !!v.painted !== !!s.painted) l.push({ k: 'painted', t: '塗装', from: s.painted ? 'あり' : 'なし', to: v.painted ? 'あり' : 'なし' });
+    if (v.parts && partKey(v.parts) !== partKey(s.parts)) l.push({ k: 'parts', t: '部品', from: partText(s.parts), to: partText(v.parts) });
+    return l;
+  }
+  function sizes(e, v) { const o = { mat: e.pipe.mat, od: e.pipe.od, t: e.pipe.t, len: e.pipe.len, bends: e.spec.bends }; return KEYS.slice(1).filter(([k]) => !blank(v[k]) && (k === 'mat' ? FLAT(o[k]) !== FLAT(v[k]) : Math.abs(o[k] - v[k]) > .001)).map(([k, t]) => ({ k, t, from: o[k], to: v[k] })); }
   const near = v => { const l = x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }); return l[0].it.code; };
   const NAME = Object.fromEntries([...KEYS, ['company', '客先'], ['qty', '本数']]);
   function got(j) { const same = j.rev === A.rev && !j.items; Object.assign(A, j); if (!same) paint(); else strip(); }
@@ -47,7 +55,7 @@
   const short = p => (p || '').split('/').filter(Boolean).pop() || '';
   function stripHtml() {
     const on = A.mail.on || A.folder.on;
-    return `${A.off ? '<span class="dot">サーバーにつながりません。起動しているか確かめてください</span>' : on ? line('メール', A.mail, A.mail.on, A.mail.user) + line('FAX・スキャン', A.folder, A.folder.on, short(A.folder.path)) : '<span>メールとFAXの受け取りは、まだ始めていません</span>'}${A.busy || A.sending ? `<b>読んでいます${A.sending ? ` ${A.sending.i}／${A.sending.n}` : ''}</b>` : ''}<span class="sp"></span>${on ? '<button class="btn" id="a-check" data-act="acheck">今すぐ確かめる</button>' : ''}<button class="btn" id="a-set" data-act="aset">受け取り方</button><button class="btn" id="a-pick" data-act="apick" ${A.sending ? 'disabled' : ''}>図面を選ぶ</button>`;
+    return `${A.off ? '<span class="dot">サーバーにつながりません。起動しているか確かめてください</span>' : on ? line('メール', A.mail, A.mail.on, A.mail.user) + line('FAX・スキャン', A.folder, A.folder.on, short(A.folder.path)) : '<span>メールとFAXの受け取りは、まだ始めていません</span>'}${A.busy || A.sending ? `<b>図面を読んでいます${A.sending ? ` ${A.sending.i}／${A.sending.n}` : ''}</b>` : ''}<span class="btns"><button class="btn" id="a-pick" data-act="apick" ${A.sending ? 'disabled' : ''}>図面を選ぶ</button>${on ? '<button class="btn" id="a-check" data-act="acheck">今すぐ確かめる</button>' : ''}<button class="btn" id="a-set" data-act="aset">受け取り方</button></span>`;
   }
   const title = a => { const s = state(a); return s.v.name || a.file || '品番なし'; };
   const sender = a => state(a).v.company || a.from || a.tel || KIND[a.kind];
@@ -57,7 +65,7 @@
   }
   function sideHtml() {
     const done = !!U.adone, gs = groups(done), n = waiting().length;
-    const row = a => { const s = state(a), k = a.err ? [] : left(s), st = S.work.arr[a.id] || {}; return `<li><button id="a-${a.id}" data-act="aopen" data-v="${a.id}" ${a.id === U.arr ? 'aria-current="true"' : ''}><b>${esc(title(a))}</b><span>${done ? (st.done === 'made' ? '済み' : '外した') : ''}</span><small>${a.err ? `<span class="dot">開けません</span>` : done ? esc(a.file) : a.ok === false ? '<span class="dot">図面ではなさそうです</span>' : k.length ? `<span class="dot">確かめる欄 ${k.length}</span>` : 'すべて読めました'}</small></button></li>`; };
+    const row = a => { const s = state(a), k = a.err ? [] : left(s), st = S.work.arr[a.id] || {}; return `<li><button id="a-${a.id}" data-act="aopen" data-v="${a.id}" ${a.id === U.arr ? 'aria-current="true"' : ''}><b>${esc(title(a))}</b><span>${done ? (st.done === 'made' ? '済み' : '外した') : ''}</span><small>${a.rest ? `<span class="dot">読んでいない${a.rest}ページ</span>` : a.err ? `<span class="dot">開けません</span>` : done ? esc(a.file) : a.ok === false ? '<span class="dot">図面ではなさそうです</span>' : k.length ? `<span class="dot">確かめる欄 ${k.length}</span>` : 'すべて読めました'}</small></button></li>`; };
     return `<div class="seg"><button id="as-0" data-act="adone" data-v="" aria-pressed="${!done}">まだ ${n}</button><button id="as-1" data-act="adone" data-v="1" aria-pressed="${done}">済み ${all().length - n}</button></div>
       ${gs.slice(0, 200).map(g => { const a = g[0], d = a.due && !done ? daysTo(a.due) : null; return `<div class="ag"><p><b>${esc(sender(a))}</b><span>${at(a.t)}</span></p>${d != null ? `<p class="${d <= 2 ? 'dot' : ''}">回答 ${md(a.due)}まで${d < 0 ? '（過ぎています）' : d === 0 ? '（今日）' : ''}</p>` : ''}<ul>${g.map(row).join('')}</ul></div>`; }).join('') || `<p>${done ? 'まだありません。' : '新しい図面はありません。'}</p>`}`;
   }
@@ -69,16 +77,16 @@
   function vArrive() {
     if (U.aset) return vSet();
     const un = groups(!!U.adone).flat(); if (!get(U.arr) || !un.some(a => a.id === U.arr)) U.arr = un.length ? un[0].id : null;
-    const a = get(U.arr), head = `<div class="recv" id="recv">${stripHtml()}</div>`;
+    const a = get(U.arr), aside = () => `<aside class="side"><div id="alist">${sideHtml()}</div><div id="recv">${stripHtml()}</div></aside>`;
     if (!a) {
       const on = A.mail.on || A.folder.on, any = all().length;
-      main.innerHTML = `${head}<div class="work" data-drop="reads"><aside class="side" id="alist">${sideHtml()}</aside><div class="body">${steps(1)}<div class="empty"><h2>${any && !U.adone ? '届いた図面は、すべて終わりました' : '届いた図面が、ここに並びます'}</h2><ul class="ways"><li><b>メールで届く</b><p>${A.mail.on ? `${esc(A.mail.user)} を見張っています` : '添付の図面を自動で読みます'}</p>${A.mail.on ? '' : '<button class="btn main" data-act="aset" id="ae-m">メールをつなぐ</button>'}</li><li><b>FAX・スキャンで届く</b><p>${A.folder.on ? `「${esc(short(A.folder.path))}」を見張っています` : '複合機の保存先を自動で読みます'}</p>${A.folder.on ? '' : '<button class="btn main" data-act="aset" id="ae-f">フォルダを選ぶ</button>'}</li><li><b>手元にある</b><p>PDF・写真をこの画面に置きます</p><button class="btn" data-act="apick" id="ae-p">図面を選ぶ</button></li></ul></div></div></div>`; return;
+      main.innerHTML = `<div class="work" data-drop="reads">${aside()}<div class="body"><div class="empty"><h2>${any && !U.adone ? '届いた図面は、すべて終わりました' : '届いた図面が、ここに並びます'}</h2><ul class="ways"><li><b>メールで届く</b><p>${A.mail.on ? `${esc(A.mail.user)} を見張っています` : '添付の図面を自動で読みます'}</p>${A.mail.on ? '' : '<button class="btn main" data-act="aset" id="ae-m">メールをつなぐ</button>'}</li><li><b>FAX・スキャンで届く</b><p>${A.folder.on ? `「${esc(short(A.folder.path))}」を見張っています` : '複合機の保存先を自動で読みます'}</p>${A.folder.on ? '' : '<button class="btn main" data-act="aset" id="ae-f">フォルダを選ぶ</button>'}</li><li><b>手元にある</b><p>PDF・写真をこの画面に置きます</p><button class="btn" data-act="apick" id="ae-p">図面を選ぶ</button></li></ul></div></div></div>`; return;
     }
     const s = state(a), v = s.v, st = S.work.arr[a.id] || {}, L = left(s), mis = missing(s), sub = [KIND[a.kind], a.subject, a.from && a.kind === 'mail' ? a.from : a.tel, at(a.t)].filter(Boolean).map(esc).join('　');
     const other = all().find(q => q !== a && a.sha && q.sha === a.sha && q.draw && a.draw && q.draw.pages[0] === a.draw.pages[0]);
     const body = a.body ? `<details class="mbody" open><summary>メールの本文</summary><div>${esc(a.body)}</div></details>` : '';
-    const top = (acts, h) => `<div class="bar"><div class="t"><h2>${esc(h || title(a))}</h2><p class="sub">${sub}</p></div><div class="acts">${acts}</div></div>`;
-    const wrap = inner => { main.innerHTML = `${head}<div class="work" data-drop="reads"><aside class="side" id="alist">${sideHtml()}</aside><div class="body">${steps(st.done ? 3 : 2)}${inner}</div></div>`; };
+    const top = (acts, h) => `<div class="bar"><div class="t"><h2>${esc(h || title(a))}</h2><p class="sub">${sub}</p></div>${a.due && !st.done ? `<dl class="sums"><div class="now"><dt>回答期限</dt><dd class="${daysTo(a.due) <= 2 ? 'dot' : ''}">${md(a.due)}</dd></div></dl>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+    const wrap = inner => { main.innerHTML = `<div class="work" data-drop="reads">${aside()}<div class="body">${inner}</div></div>`; };
     if (a.err) return wrap(`${top(`<button class="btn" id="a-skip" data-act="askip">一覧から外す</button>`, a.file)}<div class="empty"><p class="warn">${esc(a.err)}</p><p>元の${a.kind === 'mail' ? 'メール' : 'ファイル'}で開いて、図面のPDFか写真をこの画面に置いてください。</p>${body}</div>`);
     const pg = Math.min(U.apage || 0, a.draw.pages.length - 1), fs = a.fields || {}, sheet = `<div><div class="ptools">${a.draw.pages.length > 1 ? `<span class="seg">${a.draw.pages.map((_, i) => `<button id="ap-${i}" data-act="apage" data-v="${i}" aria-pressed="${i === pg}">${i + 1}ページ</button>`).join('')}</span>` : ''}${a.cover && a.cover.length ? `<button class="txt" id="a-cover" data-act="acover">送付状を見る</button>` : ''}<span class="sp"></span><button class="txt" id="a-big" data-act="abig">大きく開く</button></div>
       <div class="sheet" id="sheet"><img src="${esc(urls(a.draw)[pg])}" alt="届いた図面">${KEYS.map(([k]) => { const f = fs[k]; return f && f.box && (f.page || 0) === pg ? `<i class="${s.chk.includes(k) && !st.done ? 'q' : ''}" data-m="${k}" style="left:${(f.box[0] * 100 - .4).toFixed(2)}%;top:${(f.box[1] * 100 - .5).toFixed(2)}%;width:${(f.box[2] * 100 + .8).toFixed(2)}%;height:${(f.box[3] * 100 + 1).toFixed(2)}%"></i>` : ''; }).join('')}</div>${body}</div>`;
@@ -90,22 +98,23 @@
     const fr = (k, t, o = {}) => { const r = RANGE[k], c = L.includes(k); return `<div class="fr ${c ? 'q' : ''}"><label for="af-${k}">${t}</label>${o.src ?? crop(a, k)}<span>${inp('af-' + k, v[k], { set: 'arr', k, text: !r && k !== 'qty', min: r ? r[0] : k === 'qty' ? 1 : null, max: r ? r[1] : k === 'qty' ? 9999999 : null, int: k === 'bends' || k === 'qty', list: k === 'mat' ? 'amats' : '', label: t, cls: c ? 'chk' : '', ph: o.ph || '' })}</span></div>`; };
     const from = (k, t) => `<span class="crop none">${blank(t) || t !== v[k] ? (k === 'company' && v[k] && v[k] === S.work.senders[who(a)] ? '前に入れた名前' : '') : k === 'company' && a.kind !== 'mail' ? 'FAXの印字から' : 'メールの本文から'}</span>`;
     const go1 = `<button class="btn main" id="a-ok" data-act="aok" ${mis.length ? 'disabled' : ''}>${s.quote ? '見比べた。見積書に入れる' : '見比べた。品番にする'}</button>`;
-    wrap(`${top(`<button class="btn" id="a-skip" data-act="askip">見積もりしない</button>${go1}`)}
+    wrap(`${top('')}
       ${other ? `<p class="warn" style="margin:14px 0 0">同じ図面が ${at(other.t) || '前'} にも届いています${(S.work.arr[other.id] || {}).done ? '（済み）' : ''}。</p>` : ''}
       <div class="acols">${sheet}<div>
-      <p class="todo ${L.length ? 'dot' : ''}">${mis.length ? `${mis.map(k => NAME[k]).join('・')}を入れてください` : L.length ? `橙の線の欄（${L.map(k => NAME[k]).join('・')}）を、図面と見比べてください` : 'すべての欄を読めました。図面と見比べてください'}</p>
-      ${KEYS.map(([k, t]) => fr(k, t, { ph: k === 'bends' ? 'なければ0' : '' })).join('')}
+      <p class="todo ${L.length ? 'dot' : ''}">${mis.length ? `${mis.map(k => NAME[k]).join('・')}を入れてください` : L.length ? `あと${L.length}か所。${L.map(k => NAME[k]).join('・')}を図面と見比べてください` : 'すべての欄を読めました。図面と見比べてください'}</p>
+      <div class="frs">${KEYS.map(([k, t]) => fr(k, t, { ph: k === 'bends' ? 'なければ0' : '' })).join('')}</div>
       ${v.parts || v.painted != null ? `<p class="sub" style="margin:8px 0 0">${v.parts ? `部品　${v.parts.map(q => `${esc(q[0])}×${q[1]}`).join('、')}` : ''}${v.painted != null ? `${v.parts ? '　' : ''}塗装　${v.painted ? 'あり' : 'なし'}` : ''}</p>` : ''}
-      <section style="margin-top:20px"><label class="ck"><input type="checkbox" id="a-q" data-set="aquote" ${s.quote ? 'checked' : ''}>見積書にも入れる</label>${s.quote ? `<div style="margin-top:8px">${fr('company', '客先', { src: from('company', a.company) })}${fr('qty', '本数', { src: from('qty', a.qty) })}</div>${a.due || a.hope ? `<p class="sub">${[a.due && `回答期限　${jdate(a.due)}`, a.hope && `希望納期　${jdate(a.hope)}`].filter(Boolean).join('　')}</p>` : ''}` : ''}</section>
-      <section style="margin-top:20px">${p ? `<h3>前にも作った品番です</h3><p>${ch.length ? `変わった所　${ch.map(c => `<b>${c.t} ${esc(c.from)} → ${esc(c.to)}</b>`).join('、')}` : '寸法は前と同じです'}</p><p class="sub">前の原価 ${yen(calc(p).now.total)}${dl ? `　決まった単価 ${yen(dl.final)}（${jdate(dl.date)}）` : ''}</p>
+      <section style="margin-top:20px"><label class="ck"><input type="checkbox" id="a-q" data-set="aquote" ${s.quote ? 'checked' : ''}>見積書にも入れる</label>${s.quote ? `<div class="frs" style="margin-top:8px">${fr('company', '客先', { src: from('company', a.company) })}${fr('qty', '本数', { src: from('qty', a.qty) })}</div>${a.due || a.hope ? `<p class="sub" style="margin-top:6px">${[a.due && `回答期限　${jdate(a.due)}`, a.hope && `希望納期　${jdate(a.hope)}`].filter(Boolean).join('　')}</p>` : ''}` : ''}</section>
+      <section style="margin-top:20px">${p ? `<h3>前にも作った品番です</h3><p>${ch.length ? `変わった所　${ch.map(c => `<b>${c.t} ${esc(c.from)} → ${esc(c.to)}</b>`).join('、')}` : '図面の内容は前と同じです'}</p><p class="sub">前の原価 ${yen(calc(p).now.total)}${dl ? `　決まった単価 ${yen(dl.final)}（${jdate(dl.date)}）` : ''}</p>
         <div class="pick2"><label class="ck"><input type="radio" name="how" id="ah-use" data-set="ahow" data-k="use" ${how === 'use' ? 'checked' : ''}>前の品番をそのまま使う</label><label class="ck"><input type="radio" name="how" id="ah-new" data-set="ahow" data-k="new" ${how === 'new' ? 'checked' : ''}>前の品番をもとに、新しく作る</label></div>`
-      : `<label class="f">もとにする品番（溶接のか所数・釜の本数などを引き継ぎます）<select id="a-base" data-set="abase">${x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }).slice(0, 30).map(({ it }) => `<option value="${esc(it.code)}" ${it.code === (s.base || near(v)) ? 'selected' : ''}>${esc(it.name)}　${dims(it.pipe)}　曲げ${it.spec.bends}回</option>`).join('')}</select></label>`}</section>
-      <p class="sub" style="margin-top:16px">Enterを押すと、次の橙の欄へ進みます。</p></div></div>
+      : `<label class="f">もとにする品番（溶接のか所数・釜の本数などを引き継ぎます）<select id="a-base" data-set="abase">${x.kin({ od: v.od || 0, len: v.len || 0, bends: v.bends || 0, mat: v.mat }).slice(0, 30).map(({ it }) => `<option value="${esc(it.code)}" ${it.code === (s.base || near(v)) ? 'selected' : ''}>${esc(it.name)}　${dims(it.pipe)}　曲げ${it.spec.bends}回</option>`).join('')}</select></label><button class="txt" id="a-find" data-act="arrfind" style="margin-top:8px">似た図面を並べて見る</button>`}</section>
+      <div class="go2">${go1}<button class="btn" id="a-skip" data-act="askip">見積もりしない</button></div><p class="sub">Enterを押すと、次に確かめる欄へ進みます。</p></div></div>
       <datalist id="amats">${[...new Set(D().pipes.map(q => q.mat))].map(m => `<option value="${esc(m)}">`).join('')}</datalist>`);
   }
   const cur = () => get(U.arr);
   const show = id => { U.arr = id; U.apage = 0; const a = get(id), s = a && !a.err && !(S.work.arr[id] || {}).done && left(state(a)); U.focus = s ? (s.length ? 'af-' + s[0] : 'a-ok') : null; };
   ACT.aopen = t => { show(t.dataset.v); scrollTo(0, 0); }; ACT.adone = t => { U.adone = !!t.dataset.v; U.arr = null; };
+  ACT.arrfind = () => { const v = state(cur()).v, q = {}; ['mat', 'od', 't', 'len', 'bends', 'painted'].forEach(k => { if (!blank(v[k])) q[k] = v[k]; }); x.toFind(q); };
   ACT.apage = t => { U.apage = +t.dataset.v; }; ACT.abig = () => { const a = cur(); openView(a.draw.name, urls(a.draw)); return STAY; }; ACT.acover = () => { const a = cur(); openView(a.file, a.cover.map(p => `img/${a.draw.id}-${p}`)); return STAY; };
   const look = k => { document.querySelectorAll('#sheet i').forEach(i => i.classList.toggle('now', i.dataset.m === k)); };
   ACT.alook = t => { const f = cur().fields[t.dataset.k]; if ((f.page || 0) !== (U.apage || 0)) { U.apage = f.page || 0; U.focus = 'af-' + t.dataset.k; return; } $('#af-' + t.dataset.k).focus(); look(t.dataset.k); return STAY; };
@@ -118,7 +127,8 @@
   SET.aquote = (k, i, v) => S.change(w => edit(w, cur(), s => { s.quote = v; })); SET.abase = (k, i, v) => S.change(w => edit(w, cur(), s => { s.base = v; })); SET.ahow = k => S.change(w => edit(w, cur(), s => { s.how = k; }));
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing || U.view !== 'arrive' || !/^af-/.test(e.target.id || '')) return; e.preventDefault();
-    const k = e.target.id.slice(3), a = cur(); e.target.blur();
+    const k = e.target.id.slice(3), a = cur(); U.bad = false; e.target.blur();
+    if (U.bad) { U.bad = false; U.focus = 'af-' + k; return refresh(draw); }
     const s = state(a); if (blank(s.v[k]) && k !== 'company') { U.focus = 'af-' + k; return refresh(draw); }
     if (s.chk.includes(k)) S.change(w => { if (k === 'company') company(w, a, s.v.company); else edit(w, a, q => { q.chk = q.chk.filter(c => c !== k); }); });
     const n = left(state(a)); U.focus = n.length ? 'af-' + n[0] : 'a-ok'; refresh(draw);
@@ -130,16 +140,16 @@
     let qid = null;
     if (s.quote) {
       let q = w.quotes.find(q => q.src && q.src === a.g && !q.sent); if (!q) { q = newQuote(w, v.company); q.src = a.g; }
-      if (v.company) q.to = v.company; if (a.due) q.due = a.due; if (a.hope) q.hope = a.hope; if (a.subject) q.subject = a.subject; addLine(q, id, v.qty); qid = q.id;
+      if (v.company) q.to = v.company; if (a.due) q.due = a.due; if (a.hope) q.hope = a.hope; if (a.subject) q.subject = a.subject; const l0 = q.lines.find(l => l.item === id); if (l0) { if (v.qty) l0.qty = v.qty; } else addLine(q, id, v.qty); qid = q.id;
       if (v.company && who(a)) w.senders[who(a)] = v.company;
     }
     w.arr[a.id] = { v: { ...v }, chk: [], quote: s.quote, done: 'made', item: id, ...(qid ? { qid } : {}) }; return { id, qid };
   }
   ACT.aok = () => {
-    const a = cur(), s = state(a); if (missing(s).length) return; let r; S.change(w => { r = settle(w, a); });
+    const a = cur(), s = state(a); if (missing(s).length) return; let r; S.dropped = 0; S.change(w => { r = settle(w, a); }); const off = S.dropped ? `。手で直した値${S.dropped}つは、寸法が変わったので引き継いでいません` : '';
     const rest = waiting().filter(q => q.g === a.g && !q.err).sort((p, q) => (p.n || 0) - (q.n || 0)), n = all().filter(q => q.g === a.g && (S.work.arr[q.id] || {}).qid === r.qid).length;
-    if (r.qid && !rest.length) { go('quote', r.qid); toast(`${n > 1 ? `${n}件を` : `${entry(r.id).name} を`}見積書に入れました。原価を確かめて出してください`, true); return STAY; }
-    const next = rest[0] || groups(false).flat()[0]; if (next) show(next.id); else U.arr = null; scrollTo(0, 0); toast(`${entry(r.id).name} を${r.qid ? '見積書に入れました' : '品番にしました'}`, true);
+    if (r.qid && !rest.length) { go('quote', r.qid); toast(`${n > 1 ? `${n}件を` : `${entry(r.id).name} を`}見積書に入れました${off || '。原価を確かめて出してください'}`, true, off ? 9000 : 0); return STAY; }
+    const next = rest[0] || groups(false).flat()[0]; if (next) show(next.id); else U.arr = null; scrollTo(0, 0); toast(`${entry(r.id).name} を${r.qid ? '見積書に入れました' : '品番にしました'}${off}`, true, off ? 9000 : 0);
   };
   ACT.askip = () => { const a = cur(); S.change(w => { (w.arr[a.id] ||= {}).done = 'skip'; }); const n = groups(false).flat()[0]; if (n) show(n.id); toast('一覧から外しました。「済み」にあります', true); };
   ACT.aredo = () => { const a = cur(); S.change(w => { const s = w.arr[a.id]; delete s.done; delete s.item; delete s.qid; }); U.adone = false; show(a.id); };
@@ -148,23 +158,33 @@
     if (A.sending) return; const list = files.slice(0, 50), bad = [], ids = []; A.sending = { i: 0, n: list.length }; if (U.view !== 'arrive') go('arrive'); U.adone = U.aset = false;
     for (const f of list) {
       A.sending.i++; strip();
-      try { if (f.size > 40e6) throw new Error('40MBを超えています'); const j = await post('/api/arrive', f, f.name); if (j.err) throw new Error(j.err); ids.push(...j.ids); await poll(); }
+      try { if (f.size > 40e6) throw new Error('40MBを超えています'); const j = await post('/api/arrive', f, f.name); if (j.err) throw new Error(j.err); ids.push(...j.ids); if (j.note) bad.push(`${f.name}：${j.note}`); await poll(); }
       catch (e) { bad.push(`${f.name}：${e.message}`); }
     }
     A.sending = null; await poll(); if (ids.length && U.view === 'arrive') { show(ids[0]); refresh(draw); } else strip();
-    toast(bad.length ? `読めなかった図面 ${bad.length}件　${bad[0]}` : `${ids.length}件の図面を読みました${files.length > 50 ? '。残りは続けて選んでください' : ''}`, false, bad.length ? 9000 : 4000);
+    toast(bad.length ? `読めなかった物があります　${bad[0]}${bad.length > 1 ? `　ほか${bad.length - 1}件` : ''}` : `${ids.length}件の図面を読みました${files.length > 50 ? '。残りは続けて選んでください' : ''}`, false, bad.length ? 9000 : 4000);
   };
   ACT.acheck = t => { t.disabled = true; t.textContent = '確かめています'; const n = A.items.length; post('/api/inbox/check', {}).then(async () => { await poll(); strip(); const d = A.items.length - n; toast(A.mail.err || A.folder.err || (d > 0 ? `${d}件届きました` : '新しい図面はありません')); }).catch(e => { strip(); toast(e.message); }); return STAY; };
   function vSet() {
-    main.innerHTML = `<div class="recv" id="recv">${stripHtml()}</div><div class="page"><div class="phead"><div><h2>図面の受け取り方</h2><p class="sub">この見本では、設定できません。メールもFAXも、見本の図面が届きます。</p></div><span class="sp"></span><button class="btn" id="sx" data-act="asetx">一覧に戻る</button></div>
+    main.innerHTML = `<div class="page"><div class="phead"><div><h2>図面の受け取り方</h2><p class="sub">この見本では、設定できません。メールもFAXも、見本の図面が届きます。</p></div><span class="sp"></span><button class="btn" id="sx" data-act="asetx">一覧に戻る</button></div>
       <div class="two setup"><section><h3>メール</h3><ul class="notes"><li>図面が届くアドレスを1つ登録すると、1分ごとに確かめます。</li><li>読むだけです。送信・削除・既読への変更はしません。</li><li>差出人をしぼれます。</li></ul></section><section><h3>FAX・スキャン</h3><ul class="notes"><li>複合機がPDFを保存するフォルダを登録すると、すぐ読みます。</li><li>元のファイルは動かしません。</li></ul></section></div></div>`;
   }
   ACT.aset = () => { if (U.view !== 'arrive') { U.aset = true; go('arrive'); return STAY; } U.aset = !U.aset; }; ACT.asetx = () => { U.aset = false; };
+  const total = q => q.lines.reduce((s, l) => s + l.unit * l.qty, 0), names = l => l.slice(0, 3).join('、') + (l.length > 3 ? ` ほか${l.length - 3}件` : '');
   HOOK.home = () => {
-    const w = waiting(), soon = w.filter(a => a.due && daysTo(a.due) <= 2).length, qs = S.work.quotes, un = qs.filter(q => q.lines.length && !q.sent), wait = qs.filter(q => q.sent && q.lines.some(l => !l.won)), late = un.filter(q => q.due && daysTo(q.due) <= 2).length;
-    const li = (n, t, act, v, id, note) => `<li><button id="${id}" data-act="${act}" data-v="${v}"><b>${n}</b><span>${t}${note ? `<small class="dot">${note}</small>` : ''}</span></button></li>`;
-    return `<ul class="today">${li(w.length, '届いた図面', 'nav', 'arrive', 'td-a', soon ? `期限が近い ${soon}件` : '')}${li(un.length, 'まだ出していない見積書', 'openq', un[0] ? un[0].id : '', 'td-q', late ? `期限が近い ${late}件` : '')}${li(wait.length, '返事を待っている見積書', 'openq', wait[0] ? wait[0].id : '', 'td-w')}</ul>`;
+    const rows = [], qs = S.work.quotes, lineName = l => { const e = entry(l.item); return e ? e.name : l.name; };
+    groups(false).forEach(g => { const chk = g.reduce((s, a) => s + (a.err ? 1 : left(state(a)).length), 0); rows.push({ id: 'td-' + g[0].id, due: g[0].due, who: sender(g[0]), what: `図面${g.length}枚　<small>${esc(names(g.map(title)))}</small>`, note: chk ? `確かめる所 ${chk}か所` : '', todo: '寸法を確かめる', act: 'totodo', v: 'arrive/' + g[0].id }); });
+    qs.filter(q => q.lines.length && !q.sent).forEach(q => rows.push({ id: 'td-' + q.id, due: q.due, who: q.to || '宛先なし', what: `見積書 ${yen(total(q))}　<small>${esc(names(q.lines.map(lineName)))}</small>`, todo: '見積書を出す', act: 'openq', v: q.id }));
+    qs.filter(q => q.sent && q.lines.some(l => !l.won)).forEach(q => rows.push({ id: 'td-' + q.id, wait: -daysTo(q.sent), who: q.to || '宛先なし', what: `見積書 ${yen(total(q))}　<small>${esc(names(q.lines.map(lineName)))}</small>`, todo: '決まった単価を入れる', act: 'openq', v: q.id }));
+    rows.sort((a, b) => (a.wait != null) - (b.wait != null) || (a.due || '9').localeCompare(b.due || '9') || (b.wait || 0) - (a.wait || 0));
+    const day = r => { if (r.wait != null) return `<small>${r.wait ? `出して${r.wait}日` : '今日出しました'}</small>`; if (!r.due) return '<small>期限なし</small>'; const d = daysTo(r.due); return `<time datetime="${esc(r.due)}">${md(r.due)}</time><small>${d < 0 ? `${-d}日過ぎています` : d === 0 ? '今日まで' : `あと${d}日`}</small>`; };
+    const on = A.mail.on || A.folder.on, st = (n, s, w) => `<li><span class="${s.on && s.err ? 'dot' : ''}">${n}</span><span>${!s.on ? 'まだつないでいません' : s.err ? esc(s.err) : `${s.at ? hm(s.at) + ' に確認' : '確かめています'}`}</span></li>`;
+    return `<div class="desk"><section><h2>今日やる事</h2>${rows.length ? `<table class="today"><thead><tr><th>回答期限</th><th>客先</th><th>内容</th><th></th></tr></thead><tbody>${rows.slice(0, U.tall ? 200 : 6).map(r => `<tr class="go ${r.due && daysTo(r.due) <= 2 ? 'near' : ''}" data-act="${r.act}" data-v="${esc(r.v)}"><td>${day(r)}</td><td class="who">${esc(r.who)}</td><td>${r.what}${r.note ? `<br><small class="dot">${r.note}</small>` : ''}</td><td><button class="btn" id="${esc(r.id)}">${r.todo}</button></td></tr>`).join('')}</tbody></table>${rows.length > 6 && !U.tall ? `<button class="txt" id="td-all" data-act="todoall" style="margin-top:12px">残り${rows.length - 6}件も出す</button>` : ''}` : `<p style="margin-top:10px">今日やる事はありません。</p><p class="sub">図面が届くか、見積書を作ると、ここに期限の近い順で並びます。</p>`}</section>
+      <section class="in" data-drop="reads"><button type="button" class="drop" id="td-drop" data-act="apick">図面をここに置く<small>PDF・写真。寸法は自動で読みます</small></button><div><h3>図面の受け取り</h3><ul>${A.off ? '<li><span class="dot">サーバーにつながりません</span></li>' : st('メール', A.mail) + st('FAX・スキャン', A.folder)}</ul><p style="margin-top:10px"><button class="txt" id="td-set" data-act="aset">${on ? '受け取り方を変える' : '受け取り方を決める'}</button></p></div></section></div>`;
   };
+  ACT.totodo = t => { U.adone = U.aset = false; show(t.dataset.v.split('/')[1]); const f = U.focus; go('arrive'); if (f && $('#' + f)) $('#' + f).focus({ preventScroll: true }); return STAY; };
+  ACT.todoall = () => { U.tall = true; };
+  HOOK.seek = hit => all().filter(a => hit([title(a), sender(a), a.subject, a.file].join(' '))).map(a => ({ v: 'arrive/' + a.id, name: title(a), sub: sender(a), side: (S.work.arr[a.id] || {}).done ? '済み' : 'まだ' }));
   VIEW.arrive = vArrive; VIEW.master = () => go('arrive');
   x.arrive = A; poll(); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 });

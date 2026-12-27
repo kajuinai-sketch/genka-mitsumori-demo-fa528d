@@ -5,14 +5,13 @@
   let D0;
   try { const r = await fetch('data.json'); if (!r.ok) throw new Error('data.json がありません。build_data.py を実行してください'); D0 = await r.json(); await S.load(); }
   catch (e) { main.innerHTML = `<p class="wait">${esc(e.message || 'サーバーにつながりません')}</p>`; return; }
+  S.work.quotes.forEach(q => q.lines.forEach((l, i) => { if (l.lid) return; l.lid = S.nextId('l'); const d = S.work.deals.find(x => x.from === `${q.id}:${l.item}:${i}`); if (d) d.from = q.id + ':' + l.lid; }));
   const noDraw = new URLSearchParams(location.search).has('nodrawing');
-  const jp = v => Math.round(v).toLocaleString('ja-JP'), yen = v => jp(v) + '円';
+  const jp = v => (Math.round(v) || 0).toLocaleString('ja-JP').replace('-', '−'), yen = v => jp(v) + '円';
   const sign = v => { const r = Math.round(v); return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toLocaleString('ja-JP'); };
   const dims = p => `φ${p.od}×${p.t}×${p.len}`;
-  const STEPS = ['図面が届く', '寸法を確かめる', '原価を確かめる', '見積書を出す', '決まった値段を記録する'];
-  const steps = now => `<ol class="steps noprint" aria-label="見積もりの順番">${STEPS.map((s, i) => `<li ${i + 1 === now ? 'aria-current="step"' : ''}><b>${i + 1}</b>${s}</li>`).join('')}</ol>`;
-  const VIEWS = [['list', '一覧'], ['arrive', '届いた図面'], ['cost', '原価'], ['quote', '見積書'], ['deal', '決まった値段'], ['price', '単価'], ['table', '作業時間の表'], ['sales', '売上の変化'], ['inspect', '検品']], LATER = ['price', 'sales'];
-  const GROUPS = [['material', '材料'], ['parts', '購入部品・塗料'], ['proc1', '切断・面取り・曲げ'], ['weld', '溶接・検査'], ['surface', 'パーカー・塗装'], ['packing', '梱包'], ['setup', '段取り']];
+  const FLOW = [['arrive', '届いた図面'], ['cost', '原価'], ['quote', '見積書'], ['deal', '決まった値段'], ['actual', '実際との差']], MORE = [['find', '似た図面'], ['price', '単価'], ['table', '作業時間の表'], ['sales', '売上の変化'], ['inspect', '検品']];
+  const GROUPS = [['material', '材料'], ['parts', '購入部品・塗料'], ['proc1', '切断・面取り・曲げ'], ['weld', '溶接・検査'], ['surface', 'パーカー・塗装'], ['packing', '梱包'], ['out', '外に頼む分'], ['setup', '段取り']];
   const U = { view: 'list', id: D0.items[0].code, quote: null, table: 'bendS', bends: 1, edit: null, kind: 'pipes', pf: '', only: false, padd: {} };
   const VIEW = {}, OWN = {}, PICK = {}, LEAVE = {}, HOOK = {};
   let memoKey = '', memoD = null;
@@ -23,13 +22,22 @@
   }
   const build = (prices, rules) => C.withRules(C.withAdded(C.withPrices({ ...D0, items: D0.items.map(i => ({ ...i, spec: { ...i.spec, ...S.work.spec[i.code] } })) }, prices), S.work.table), rules);
   const entries = () => [...D().items.map(it => ({ id: it.code, name: it.code, it, pipe: it.pipe, spec: it.spec, qty: it.qty })),
-    ...S.work.items.map(x => { const it = D().items.find(i => i.code === x.base); return { id: x.id, name: x.name, custom: x, it, pipe: { ...it.pipe, ...x.pipe }, spec: { ...it.spec, ...x.spec }, qty: x.qty }; })];
+    ...S.work.items.map(x => { const own = D().items.find(i => i.code === x.base), it = own || standIn(x); return { id: x.id, name: x.name, custom: x, it, lost: own ? '' : x.base, pipe: { ...it.pipe, ...x.pipe }, spec: { ...it.spec, ...x.spec }, qty: x.qty }; })];
+  const standIn = x => C.similar({ items: D().items }, { od: x.pipe.od, len: x.pipe.len, bends: x.spec.bends, mat: x.pipe.mat })[0].it;
   const entry = id => entries().find(e => e.id === id);
-  function calc(e, d = D(), lot = S.work.lots[e.id]) {
-    const picks = { setup: 'b', ...S.work.picks[e.id] }, x = e.custom;
+  const PLACES = [{ id: 'cn', name: '中国工場', rate: 30, once: 24000, days: 30, ok: { rate: true, once: true, days: true } }, { id: 'co', name: '協力工場', rate: 50, once: 4000, days: 10, ok: { rate: true, once: true, days: true } }];
+  const places = (w = S.work) => w.places || PLACES, placeOf = id => places().find(p => p.id === id);
+  const plansOf = (e, w = S.work) => {
+    if (w.plans[e.id]) return w.plans[e.id].filter(p => places(w).some(q => q.id === p.place));
+    const has = k => k === 'bend' ? !!e.spec.bends : k !== 'weld' || e.spec.welds.length, l = places(w); return ['bend', 'weld', 'cut'].filter(has).slice(0, Math.min(2, l.length)).map((what, i) => ({ id: 'p' + (i + 1), place: l[i].id, what, price: null }));
+  };
+  const chosen = e => { const id = S.work.make[e.id]; return id ? plansOf(e).find(p => p.id === id) || null : null; };
+  function calc(e, d = D(), lot = S.work.lots[e.id], how = chosen(e)) {
+    const picks = { setup: 'b', out: 'b', ...S.work.picks[e.id] }, x = e.custom;
     const rows = C.rows(d, e.it, x ? { pipe: x.pipe, spec: x.spec, price: x.price, pipeCode: x.pipeCode, kilnN: x.kilnN, hangerN: x.hangerN, packMin: x.packMin } : null, lot);
     const def = x ? 'b' : 'a';
-    return { rows, picks, def, a: x ? null : C.total(e.it, rows, null, 'a'), b: C.total(e.it, rows, null, 'b'), now: C.total(e.it, rows, picks, def) };
+    const use = how ? C.outside(d, rows, picks, def, how, placeOf(how.place), lot) : rows;
+    return { rows: use, picks, def, how, a: x ? null : C.total(e.it, rows, null, 'a'), b: C.total(e.it, rows, null, 'b'), now: C.total(e.it, use, picks, def) };
   }
   const runOf = (id, qty) => { const n = Math.min(S.work.lots[id] || Infinity, qty || Infinity); return isFinite(n) ? n : 0; };
   const pickItem = (name, id, cur, o) => { const e = cur && entry(cur); return field(name, id, U.typed && U.typed.id === id ? U.typed.v : e ? e.name : '', { ...o, text: 1, list: id + '-l', ph: '品番の一部を入力' }) + `<datalist id="${id}-l">${entries().reverse().map(q => `<option value="${esc(q.name)}">${esc(q.pipe.mat)}　${dims(q.pipe)}</option>`).join('')}</datalist>`; };
@@ -40,7 +48,7 @@
   }
   const calcFor = (e, qty) => calc(e, D(), runOf(e.id, qty));
   const diff = r => (r.b ? r.b.amount : 0) - (r.a ? r.a.amount : 0);
-  const biggest = rows => rows.filter(r => r.key !== 'setup').sort((x, y) => Math.abs(diff(y)) - Math.abs(diff(x)))[0];
+  const biggest = rows => rows.filter(r => r.key !== 'setup' && r.key !== 'out').sort((x, y) => Math.abs(diff(y)) - Math.abs(diff(x)))[0];
   const finish = s => s.painted ? 'パーカー＋塗装' : 'パーカー';
   const num = s => { const t = String(s).normalize('NFKC').replace(/[,円分%本個φ\s]/g, ''); return t === '' ? null : Number(t); };
   const inp = (id, v, o = {}) => `<input id="${id}" class="${o.text ? '' : 'num'} ${o.cls || ''}" ${o.text ? '' : 'inputmode="decimal"'} ${o.list ? `list="${o.list}"` : ''} autocomplete="off" value="${esc(v ?? '')}" placeholder="${esc(o.ph || '')}" ${o.label ? `aria-label="${esc(o.label)}"` : ''} data-set="${o.set}" data-k="${esc(o.k ?? '')}" data-i="${esc(o.i ?? '')}" data-name="${esc(o.name || o.label || '')}" ${o.min != null ? `data-min="${o.min}"` : ''} ${o.max != null ? `data-max="${o.max}"` : ''} ${o.int ? 'data-int="1"' : ''} ${o.must ? 'data-must="1"' : ''}>`;
@@ -63,18 +71,23 @@
   }
   const openAsks = code => D().items.find(i => i.code === code).ask.filter((_, i) => !(S.work.asks[code]?.[i]?.done)).length;
   const MAX = 100, hits = (e, q) => !q || (e.name + ' ' + e.pipe.mat + ' ' + dims(e.pipe)).normalize('NFKC').toLowerCase().includes(q), word = s => (s || '').normalize('NFKC').toLowerCase().trim();
+  function shape(e, max) {
+    const W = 132, w = Math.max(8, e.pipe.len / max * W), h = Math.min(18, 3 + e.pipe.od * 0.17), n = Math.min(e.spec.bends, Math.floor(w / 5)), at = i => (w * (i + 1) / (n + 1)).toFixed(1);
+    return `<svg class="shape" width="${W}" height="20" viewBox="0 0 ${W} 20" role="img" aria-label="長さ${e.pipe.len}mm、曲げ${e.spec.bends}回"><title>長さと太さを見比べる印です。切れ目は曲げの数で、位置は実物と違います</title><rect x="0" y="${(10 - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/><path d="${Array.from({ length: n }, (_, i) => `M${at(i)} 0V20`).join('')}"/></svg>`;
+  }
   function vList() {
-    const es = entries(), org = es.filter(e => !e.custom).map(e => ({ e, c: calc(e) })), cus = es.filter(e => e.custom).reverse(), secOf = (e, c) => Math.round(C.times(c.rows, c.picks, c.def).full).toLocaleString() + '秒';
+    const es = entries(), org = es.filter(e => !e.custom).map(e => ({ e, c: calc(e) })), cus = es.filter(e => e.custom).reverse(), secOf = (e, c) => Math.round(C.times(c.rows, c.picks, c.def).full).toLocaleString() + '秒', max = Math.max(...es.map(e => e.pipe.len));
     const same = org.filter(x => Math.abs(x.c.a.total - x.e.it.total) < 0.01).length, left = org.reduce((s, x) => s + openAsks(x.e.id), 0), q = word(U.lf), hit = cus.filter(e => hits(e, q));
-    main.innerHTML = `<div class="page"><div class="start"><div><h2>今日見る物</h2>${HOOK.home ? HOOK.home() : ''}${steps(0)}</div><span class="btns"><button class="btn main" id="new1" data-act="new">見積もりを始める</button></span></div>
-      ${cus.length ? `<div class="phead" style="margin-bottom:8px"><h2>作った品番　<span class="sub" style="font-weight:400">${cus.length.toLocaleString()}件</span></h2><span class="sp"></span><input id="lfind" type="search" style="width:250px" placeholder="品番・材質・寸法で探す" aria-label="品番・材質・寸法で探す" autocomplete="off" value="${esc(U.lf || '')}"></div>
-      <div class="scroll"><table><thead><tr><th>品番</th><th>元にした品番</th><th class="n">元の原価</th><th class="n">差</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>${hit.slice(0, MAX).map(e => { const c = calc(e), b = C.total(e.it, C.rows(D(), e.it), null, 'b').total; return `<tr class="go" data-act="open" data-v="${esc(e.id)}"><td><button class="code" id="go-${esc(e.id)}">${esc(e.name)}</button><br><small>${esc(e.pipe.mat)}　${dims(e.pipe)}</small></td><td>${esc(e.it.code)}</td><td class="n">${yen(b)}</td><td class="n">${sign(c.now.total - b)}円</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('') || '<tr><td colspan="6"><small>見つかりません</small></td></tr>'}</tbody></table></div>${hit.length > MAX ? `<p class="sub" style="margin-top:8px">${hit.length.toLocaleString()}件のうち新しい${MAX}件を出しています。探して絞り込んでください。</p>` : ''}` : ''}
-      <div class="phead" ${cus.length ? 'style="margin-top:44px"' : ''}><div><h2>見本の計算書の品番</h2><p class="sub">${same === org.length ? `${org.length}品番とも、計算書と同じ金額で計算できています。` : `${org.length}品番のうち${same}品番が、計算書と同じ金額です。`}</p></div><span class="sp"></span><button class="btn" id="csvall" data-act="csvall">CSVに書き出す</button></div>
-      <div class="scroll"><table><thead><tr><th>品番</th><th class="n">計算書</th><th class="n">図面・表から</th><th class="n">差</th><th>次に見直すのはここ</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>
-      ${org.map(({ e, c }) => { const m = biggest(c.rows), d = diff(m); return `<tr class="go" data-act="open" data-v="${esc(e.id)}"><td><button class="code" id="go-${esc(e.id)}">${esc(e.id)}</button><br><small>${esc(e.pipe.mat)}　${dims(e.pipe)}</small></td>
+    const who = e => `<td><button class="code" id="go-${esc(e.id)}">${esc(e.name)}</button><br><small>${esc(e.pipe.mat)}　${dims(e.pipe)}</small></td><td class="sh">${shape(e, max)}<small>${e.spec.bends ? `曲げ${e.spec.bends}回` : '曲げなし'}</small></td>`;
+    main.innerHTML = `<div class="page home">${HOOK.home ? HOOK.home() : ''}
+      ${cus.length ? `<section><div class="phead"><div><h2>作った品番</h2><p class="sub">${cus.length.toLocaleString()}件。新しい順です。</p></div><span class="sp"></span><input id="lfind" type="search" style="width:250px" placeholder="品番・材質・寸法で探す" aria-label="品番・材質・寸法で探す" autocomplete="off" value="${esc(U.lf || '')}"></div>
+      <div class="scroll"><table><thead><tr><th>品番</th><th>形</th><th>元にした品番</th><th class="n">元の原価</th><th class="n">差</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>${hit.slice(0, MAX).map(e => { const c = calc(e), b = C.total(e.it, C.rows(D(), e.it), null, 'b').total; return `<tr class="go" data-act="open" data-v="${esc(e.id)}">${who(e)}<td>${esc(e.it.code)}</td><td class="n">${yen(b)}</td><td class="n">${sign(c.now.total - b)}円</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('') || '<tr><td colspan="7"><small>見つかりません</small></td></tr>'}</tbody></table></div>${hit.length > MAX ? `<p class="sub" style="margin-top:8px">${hit.length.toLocaleString()}件のうち新しい${MAX}件を出しています。探して絞り込んでください。</p>` : ''}</section>` : ''}
+      <section><div class="phead"><div><h2>見本の計算書の品番</h2><p class="sub">${same === org.length ? `${org.length}品番とも、計算書と同じ金額で計算できています。` : `${org.length}品番のうち${same}品番が、計算書と同じ金額です。`}</p></div><span class="sp"></span><button class="btn" id="csvall" data-act="csvall">CSVに書き出す</button></div>
+      <div class="scroll"><table><thead><tr><th>品番</th><th>形</th><th class="n">計算書</th><th class="n">図面・表から</th><th class="n">差</th><th>次に見直すのはここ</th><th class="n">1本の時間</th><th class="n">使う原価</th></tr></thead><tbody>
+      ${org.map(({ e, c }) => { const m = biggest(c.rows), d = diff(m); return `<tr class="go" data-act="open" data-v="${esc(e.id)}">${who(e)}
         <td class="n">${yen(c.a.total)}</td><td class="n">${yen(c.b.total)}</td><td class="n">${sign(c.b.total - c.a.total)}円</td>
-        <td>${Math.abs(d) >= 1 ? `<span class="dot">${esc(m.label)}</span><br><small>計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</small>` : '<small>大きな差なし</small>'}</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('')}</tbody></table></div>
-      <div class="sec"><h3>確かめたいこと　残り${left}件</h3><ul class="ask askall">${org.map(x => asks(x.e.id, true)).join('')}</ul></div></div>`;
+        <td>${Math.abs(d) >= 1 ? `<span class="dot">${esc(m.label)}</span><br><small>計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</small>` : '<small>大きな差なし</small>'}</td><td class="n">${secOf(e, c)}</td><td class="n fig">${yen(c.now.total)}</td></tr>`; }).join('')}</tbody></table></div></section>
+      <section><h2>確かめたいこと</h2><p class="sub" style="margin-bottom:10px">残り${left}件。答えを書いておくと、原価の画面にも出ます。</p><ul class="ask askall">${org.map(x => asks(x.e.id, true)).join('')}</ul></section></div>`;
   }
   function sideItems() {
     const li = e => `<li><button id="s-${esc(e.id)}" data-act="open" data-v="${esc(e.id)}" ${e.id === U.id ? 'aria-current="true"' : ''}><b>${esc(e.name)}</b><span>${jp(calc(e).now.total)}</span><small>${esc(e.pipe.mat)}　${dims(e.pipe)}</small></button></li>`;
@@ -93,7 +106,7 @@
   const detail = (s, label) => s.text ? esc(label && label.endsWith('　' + s.text.split('　')[0]) ? s.text.split('　').slice(1).join('　') : s.text).replace('　', '<br>') : s.min != null ? s.min.toFixed(2) + '分' : '';
   const pct = v => String(Math.round(v * 1000) / 10 || 0).replace('-', '−') + '%', yen1 = v => (Math.round(v * 10) / 10).toLocaleString('ja-JP') + '円';
   function lineRow(r, c, custom) {
-    const p = c.picks[r.key], hand = p && typeof p === 'object', cur = hand ? 'hand' : p || c.def, u = C.used(r, p, c.def), split = !custom && Math.abs(diff(r)) >= 0.5;
+    const p = c.picks[r.key], hand = p && typeof p === 'object', cur = hand ? 'hand' : p || c.def, u = C.used(r, p, c.def), split = !custom && r.key !== 'out' && Math.abs(diff(r)) >= 0.5;
     const cell = (k, s) => { if (!s) return '<span class="plain">—</span>'; const d = detail(s, r.label) + (k === 'b' && s.up && s.src !== 'none' ? `　＋${pct(s.up)}` : ''), body = `${s.src === 'none' ? '—' : yen(s.amount)}<small>${s.src === 'estimate' ? `<span class="est">${d}</span>` : d}</small>`; return split ? `<button class="val" id="v-${r.key}-${k}" data-act="pick" data-k="${r.key}" data-v="${k}" aria-pressed="${cur === k}">${body}</button>` : `<span class="plain">${body}</span>`; };
     const note = [r.a && r.a.note ? `計算書は${r.a.note}` : '', ...(r.b ? srcText(r.b).split('　単価を更新').map((s, i) => i ? '単価を更新' + s : s) : []), r.b && r.b.ask ? '単価が円/本の可能性あり。単位を確認' : '', r.unit === '分' && r.mach ? `1分　人${yen1(r.charge)}＋機械${yen1(r.mach)}` : ''].filter(Boolean);
     return `<tr id="r-${r.key}"><td><span class="lab ${split || (r.b && r.b.src === 'none' && cur === 'b') ? 'dot' : ''}">${esc(r.label)}</span>${note.map(n => `<small>${esc(n)}</small>`).join('')}${HOOK.line ? HOOK.line(r) : ''}</td>${custom ? '' : `<td class="c">${cell('a', r.a)}</td>`}<td class="c">${cell('b', r.b)}</td>
@@ -113,31 +126,34 @@
   }
   const tackOf = e => e.spec.tack ?? e.it.proc2.some(l => l.label === '仮付け');
   function lotSection(e) {
-    const lot = S.work.lots[e.id], set = Object.values(D().rule.proc).some(p => p.setup), at = n => calc(e, D(), n);
-    const ns = [...new Set([1, 10, 50, 100, 500, 1000, ...(lot ? [lot] : [])])].sort((a, b) => a - b), has = set && at(1).rows.some(r => r.key === 'setup');
-    return `<section><h3>1回に作る本数と原価</h3>${field('1回に作る本数', 'lot', lot, { set: 'lot', k: e.id, min: 1, max: 9999999, int: 1, ph: '本数' })}
-      ${has ? `<table class="lots"><thead><tr><th>本数</th><th class="n">1本の原価</th><th class="n">うち段取り</th></tr></thead><tbody>${ns.map(n => { const c = at(n); return `<tr ${n === lot ? 'class="now"' : ''}><td>${n.toLocaleString()}本</td><td class="n">${yen(c.now.total)}</td><td class="n">${yen(c.now.groups.setup)}</td></tr>`; }).join('')}</tbody></table>${lot ? '' : '<p class="sub" style="margin-top:6px">本数を入れると、使う原価に段取りが入ります。</p>'}`
-        : `<p class="sub" style="margin-top:6px">段取り時間がまだないので、何本でも同じ原価になります。<button class="txt" id="torule" data-act="torule">段取り時間を入れる</button></p>`}</section>`;
+    return `<section><h3>1回に作る本数</h3>${field('本数', 'lot', S.work.lots[e.id], { set: 'lot', k: e.id, min: 1, max: 9999999, int: 1, ph: '例 300' })}<button class="txt" id="toplace" data-act="tab" data-v="place" style="margin-top:8px">本数と作る場所で比べる</button></section>`;
+  }
+  const plate = e => `<dl class="plate">${[['図面番号', esc(e.it.drawingNo)], ['材質', esc(e.pipe.mat)], ['外径', 'φ' + e.pipe.od], ['肉厚', e.pipe.t], ['長さ', e.pipe.len.toLocaleString()], ['曲げ', e.spec.bends ? `${e.spec.bends}回${e.spec.R ? `　R${e.spec.R}` : ''}` : 'なし'], ['仕上げ', finish(e.spec)], ...(e.qty ? [['年間', e.qty.toLocaleString() + '本']] : [])].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  const KIND = { material: 'buy', parts: 'buy', surface: 'fin', packing: 'fin', setup: 'oth', out: 'oth', freight: 'oth' }, SHORT = { parts: '部品・塗料', proc1: '切断・曲げ', weld: '溶接・検査', surface: 'パーカー・塗装', freight: '運賃・梱包材' };
+  function dimBar(c) {
+    const t = c.now.total, l = [...GROUPS, ['freight', '運賃ほか']].map(([k, n]) => ({ k, n: SHORT[k] || n, v: c.now.groups[k] || 0 })).filter(g => g.v > 0), head = '<path d="M0 4 12 0V8z"/></svg>';
+    return `<div class="dim"><div class="ar"><svg class="l" viewBox="0 0 12 8" aria-hidden="true">${head}<svg class="r" viewBox="0 0 12 8" aria-hidden="true">${head}<b><small>1本の原価</small>${yen(t)}</b></div><ul>${l.map(g => { const p = g.v / t * 100; return `<li class="${KIND[g.k] || ''} ${p < 9 ? 'no' : p < 22 ? 'mid' : ''}" style="--w:${p.toFixed(2)}" title="${g.n}　${yen(g.v)}（${p.toFixed(0)}%）"><i></i><span>${g.n}<b>${yen(g.v)}</b></span></li>`; }).join('')}</ul>${c.now.mac ? `<p class="sub" style="margin-top:8px">時間でかかる分　人 ${yen(c.now.man)}　機械 ${yen(c.now.mac)}</p>` : ''}</div>`;
   }
   function vCost() {
     const e = entry(U.id) || entries()[0]; U.id = e.id;
-    const c = calc(e), x = e.custom, m = x ? null : biggest(c.rows), max = Math.max(...Object.values(c.now.groups)), edited = Object.keys(S.work.picks[e.id] || {}).length;
+    const c = calc(e), x = e.custom, m = x ? null : biggest(c.rows), edited = Object.keys(S.work.picks[e.id] || {}).length;
     const baseTotal = x && C.total(e.it, C.rows(D(), e.it, null, S.work.lots[e.id]), null, 'b').total, over = S.work.spec[e.id] || {};
-    main.innerHTML = `<div class="work">${sideList()}<div class="body">${x ? steps(3) : ''}<div class="bar"><div class="t">${x ? inp('f-name', x.name, { set: 'x', k: 'name', text: 1, cls: 'name', label: '品番', must: 1 }) : `<h2>${esc(e.name)}</h2>`}<p class="sub">${x ? `${esc(e.it.code)} をもとに作成` : esc(e.it.drawingNo)}　${esc(e.pipe.mat)} ${dims(e.pipe)}　${finish(e.spec)}${e.qty ? `　年間${e.qty.toLocaleString()}本` : ''}</p></div>
+    main.innerHTML = `<div class="work">${sideList()}<div class="body"><div class="bar"><div class="t">${x ? inp('f-name', x.name, { set: 'x', k: 'name', text: 1, cls: 'name', label: '品番', must: 1 }) : `<h2>${esc(e.name)}</h2>`}<p class="sub">${x ? `${esc(e.lost || e.it.code)} をもとに作成　${esc(e.pipe.mat)} ${dims(e.pipe)}　${finish(e.spec)}` : '見本の計算書がある品番'}</p></div>
       <dl class="sums">${x ? `<div><dt>元の品番</dt><dd>${jp(baseTotal)}<i>円</i></dd></div><div><dt>差</dt><dd>${sign(c.now.total - baseTotal)}<i>円</i></dd></div>` : `<div><dt>計算書</dt><dd>${jp(c.a.total)}<i>円</i></dd></div><div><dt>図面・表から</dt><dd>${jp(c.b.total)}<i>円</i></dd></div>`}${HOOK.sum(e, c)}<div class="now"><dt>使う原価</dt><dd id="now">${jp(c.now.total)}<i>円</i></dd></div></dl>
       <div class="acts"><button class="btn" id="copy" data-act="copy">もとにして作る</button><button class="btn main" id="toquote" data-act="toquote">見積書に入れる</button></div></div>
       <div class="cols"><div>
-      ${c.now.missing.length ? `<p class="warn">計算に入っていない項目があります: ${esc(c.now.missing.join('、'))}。右の欄に手で入れてください。</p>` : ''}
-      ${x ? formCustom(e) : `${m && Math.abs(diff(m)) >= 1 ? `<div class="next"><b>次に見直すのはここ</b><span>${esc(m.label)}　計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</span><button class="txt" id="jump" data-act="jump" data-v="${m.key}">この行を見る</button></div>` : ''}`}
-      <div class="seg" style="margin-bottom:12px"><button id="tab-yen" data-act="tab" data-v="yen" aria-pressed="${U.tab !== 'sec'}">金額の内訳</button><button id="tab-sec" data-act="tab" data-v="sec" aria-pressed="${U.tab === 'sec'}">時間の内訳</button></div>
-      ${U.tab === 'sec' ? HOOK.time(e, c) : `<div class="scroll"><table class="lines"><thead><tr><th>工程</th>${x ? '' : '<th class="n">計算書</th>'}<th class="n">${x ? '計算した値' : '図面・表から'}</th><th class="n">手で直す</th><th class="n">使う金額</th></tr></thead><tbody>
+      ${e.lost ? `<p class="warn">もとの ${esc(e.lost)} の計算書がなくなったので、近い ${esc(e.it.code)} の計算書で計算しています。</p>` : ''}${c.now.missing.length ? `<p class="warn">計算に入っていない項目があります: ${esc(c.now.missing.join('、'))}。右の欄に手で入れてください。</p>` : ''}
+      ${x ? formCustom(e) : `${plate(e)}${m && Math.abs(diff(m)) >= 1 ? `<div class="next"><b>次に見直すのはここ</b><span>${esc(m.label)}　計算書 ${yen(m.a ? m.a.amount : 0)}、図面・表 ${yen(m.b ? m.b.amount : 0)}</span><button class="txt" id="jump" data-act="jump" data-v="${m.key}">この行を見る</button></div>` : ''}`}
+      ${c.how ? `<div class="next"><b>${esc(C.WHAT[c.how.what].name)}を${esc(placeOf(c.how.place).name)}に頼む計算です</b><button class="txt" id="unmake" data-act="unmake">社内で全部作る計算に戻す</button></div>` : ''}
+      ${dimBar(c)}
+      <div class="seg" id="tabs" style="margin-bottom:12px">${[['yen', '金額の内訳'], ['sec', '時間の内訳'], ['place', '本数と作る場所']].map(([k, t]) => `<button id="tab-${k}" data-act="tab" data-v="${k}" aria-pressed="${(U.tab || 'yen') === k}">${t}</button>`).join('')}</div>
+      ${U.tab === 'sec' ? HOOK.time(e, c) : U.tab === 'place' ? HOOK.place(e) : `<div class="scroll"><table class="lines"><thead><tr><th>工程</th>${x ? '' : '<th class="n">計算書</th>'}<th class="n">${x ? '計算した値' : '図面・表から'}</th><th class="n">手で直す</th><th class="n">使う金額</th></tr></thead><tbody>
       ${GROUPS.map(([k, n]) => { const rs = c.rows.filter(r => r.group === k); return rs.length ? `<tr class="g"><td colspan="${x ? 3 : 4}">${n}</td><td class="n">${yen(c.now.groups[k])}</td></tr>${rs.map(r => lineRow(r, c, x)).join('')}` : ''; }).join('')}
       <tr class="s"><td colspan="${x ? 3 : 4}">運賃・梱包材　<small style="display:inline">小計の${(e.it.freight * 100).toFixed(2)}%＋${e.it.pack}円</small></td><td class="n fig">${yen(c.now.freight)}</td></tr><tr class="s t"><td colspan="${x ? 3 : 4}">原価</td><td class="n">${yen(c.now.total)}</td></tr></tbody></table></div>
       <p style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">${x ? '' : `<button class="btn" id="allb" data-act="allb">すべて図面・表の値にする</button>`}<button class="btn" id="clear" data-act="clear" ${edited ? '' : 'disabled'}>${x ? '手入力を消す' : '計算書の値に戻す'}</button><button class="btn" id="csv" data-act="csv">CSVに書き出す</button>${x ? '<span class="sp"></span><button class="x" id="del" data-act="delitem">この品番を削除</button>' : ''}</p>`}</div>
-      <div class="rail">${drawSection(e)}
+      <div class="rail">${drawSection(e)}${HOOK.kin(e)}
       ${x ? '' : `<section><h3>図面から拾った値</h3><div class="form" style="grid-template-columns:1fr 1fr">${field('曲げ回数', 'o-bends', e.spec.bends, { set: 'over', k: 'bends', min: 0, max: 14, int: 1, must: 1 })}${field('曲げR mm', 'o-R', e.spec.R, { set: 'over', k: 'R', min: 1, max: 999 })}</div>${Object.keys(over).length ? '<button class="txt" id="unover" data-act="unover">最初の値に戻す</button>' : ''}</section>`}
-      ${lotSection(e)}
-      <section><h3>原価の割合</h3><ul class="share">${[...GROUPS, ['freight', '運賃・梱包材']].filter(([k]) => k !== 'setup' || c.now.groups.setup).map(([k, n]) => `<li><span>${n}</span><span class="n">${yen(c.now.groups[k])}</span><span class="n sub">${(c.now.groups[k] / c.now.total * 100).toFixed(0)}%</span><i style="--w:${(c.now.groups[k] / max * 100).toFixed(1)}%"></i></li>`).join('')}</ul>${c.now.mac ? `<p class="sub" style="margin-top:8px">時間でかかる分　人 ${yen(c.now.man)}　機械 ${yen(c.now.mac)}</p>` : ''}</section>
+      ${U.tab === 'place' ? '' : lotSection(e)}
       ${!x && e.it.ask.length ? `<section><h3>確かめたいこと</h3><ul class="ask">${asks(e.id)}</ul></section>` : ''}</div></div></div></div>`;
   }
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -147,31 +163,32 @@
   const newQuote = (w, to = '') => { const same = to && w.quotes.find(q => q.to === to), b = same || w.quotes[0] || {}, q = { id: S.nextId('q'), to, person: b.person || '', no: quoteNo(w), date: today(), valid: keep(b.valid), delivery: same ? keep(b.delivery) : '', note: same ? keep(b.note) : '', lines: [] }; w.quotes.unshift(q); return q; };
   const addLine = (q, id, n) => {
     const e = entry(id), qty = n || S.work.lots[id] || e.qty || 1, cost = calcFor(e, qty).now.total, own = latest().find(d => d.item === id), last = q.to && S.work.quotes.find(k => k !== q && k.to === q.to && k.lines.length), add = last ? last.lines[0].unit / last.lines[0].costAt : 0;
-    q.lines.push({ item: id, name: e.name, qty, unit: own ? own.final : Math.max(1, Math.round(cost * (add || 1))), costAt: cost, ...(own ? { by: `${jdate(own.date)}に決まった単価` } : add ? { by: `${q.to}への前回と同じ上乗せ` } : {}) });
+    q.lines.push({ lid: S.nextId('l'), item: id, name: e.name, qty, unit: own ? own.final : Math.max(1, Math.round(cost * (add || 1))), costAt: cost, ...(own ? { by: `${jdate(own.date)}に決まった単価` } : add ? { by: `${q.to}への前回と同じ上乗せ` } : {}) });
   };
   function replyText(q) {
     const sub = q.lines.reduce((s, l) => s + l.unit * l.qty, 0);
     return [`${q.to || '（宛先）'}`, 'ご担当者様', '', 'いつもお世話になっております。', `株式会社見本パイプ${q.person ? `の${q.person}` : ''}です。`, '', `ご依頼の${q.lines.length > 1 ? `${q.lines.length}点の` : ''}お見積書をお送りします。`, '', ...q.lines.map(l => { const e = entry(l.item); return `・${(e && e.custom && e.custom.no) || (e ? e.name : l.name)}　${l.qty.toLocaleString()}本　単価 ${yen(l.unit)}`; }), `・小計（税抜）　${yen(sub)}`, ...(q.no ? [`・見積番号　${q.no}`] : []), ...(q.delivery ? [`・納期　${q.delivery}`] : []), ...(q.valid ? [`・有効期限　${q.valid}`] : []), '', 'ご確認をお願いいたします。'].join('\n');
   }
+  const waiting4 = () => S.work.quotes.filter(q => q.sent && q.lines.some(l => !l.won));
   const stage = q => !q.lines.length ? '' : !q.sent ? 'まだ' : q.lines.every(l => l.won) ? '決まった' : '返事待ち';
   function vQuote() {
     const qs = S.work.quotes, q = qs.find(x => x.id === U.quote) || qs[0]; U.quote = q ? q.id : null;
     const side = `<aside class="side"><ul>${qs.map(x => `<li><button id="q-${x.id}" data-act="openq" data-v="${x.id}" ${x === q ? 'aria-current="true"' : ''}><b>${esc(x.to || '宛先なし')}</b><span>${stage(x)}</span><small>${x.lines.length}件　${esc(jdate(x.date))}</small></button></li>`).join('')}</ul><button class="btn" id="newq" data-act="newq">新しい見積書</button></aside>`;
     if (!q) { main.innerHTML = `<div class="work">${side}<div class="body"><div class="blank"><p>見積書はまだありません。</p><button class="btn main" id="newq2" data-act="newq">新しい見積書を作る</button></div></div></div>`; return; }
-    const F = (n, k, o = {}) => field(n, 'qf-' + k, q[k], { set: 'q', k, text: 1, ...o });
-    const ls = q.lines.map((l, i) => { const e = entry(l.item), c = e && calcFor(e, l.qty); return { l, i, e, cost: c ? c.now.total : l.costAt, miss: c ? c.now.missing : [], sec: c ? C.times(c.rows, c.picks, c.def, runOf(l.item, l.qty)) : null, run: c && c.now.groups.setup ? runOf(l.item, l.qty) : 0 }; });
+    const F = (n, k, o = {}) => `<label class="${q[k] ? '' : 'noprint'}"><span>${n}</span>${inp('qf-' + k, q[k], { set: 'q', k, text: 1, name: n, ...o })}<span class="po">　${esc(q[k])}</span></label>`;
+    const ls = q.lines.map((l, i) => { const e = entry(l.item), c = e && calcFor(e, l.qty); return { l, i, e, cost: c ? c.now.total : l.costAt, miss: c ? c.now.missing : [], sec: c ? C.times(c.rows, c.picks, c.def, runOf(l.item, l.qty)) : null, run: c && (c.now.groups.setup || c.now.groups.out) ? runOf(l.item, l.qty) : 0 }; });
     const sub = q.lines.reduce((s, l) => s + l.unit * l.qty, 0), tax = Math.floor(sub * 0.1), gain = ls.reduce((s, x) => s + (x.l.unit - x.cost) * x.l.qty, 0), work = ls.reduce((s, { l, sec }) => s + (sec ? sec.full * l.qty + sec.setup * Math.ceil(l.qty / runOf(l.item, l.qty)) : 0), 0);
-    main.innerHTML = `<div class="work">${side}<div class="body">${steps(4)}<div class="bar"><div class="t"><h2>見積書</h2><p class="sub">${[q.sent ? `${jdate(q.sent)}に出しました` : '', q.due && !q.sent ? `<span class="${q.due <= today() ? 'dot' : ''}">回答期限　${jdate(q.due)}</span>` : '', q.hope ? `希望納期　${jdate(q.hope)}` : '', q.subject ? `件名「${esc(q.subject)}」` : ''].filter(Boolean).join('　') || '自動で保存されます'}</p></div><dl class="sums"><div><dt>作る時間</dt><dd>${work ? (work / 3600).toLocaleString('ja-JP', { maximumFractionDigits: 1 }) : 0}<i>時間</i></dd></div><div><dt>利益</dt><dd>${jp(gain)}<i>円</i></dd></div><div><dt>利益率</dt><dd>${sub ? (gain / sub * 100).toFixed(1) : '0.0'}<i>%</i></dd></div><div class="now"><dt>小計（税抜）</dt><dd id="qsum">${jp(sub)}<i>円</i></dd></div></dl><div class="acts"><button class="btn ${q.sent ? '' : 'main'}" id="print" data-act="print" ${q.lines.length ? '' : 'disabled'}>印刷・PDF</button><button class="btn" id="qreply" data-act="qreply" ${q.lines.length ? '' : 'disabled'}>返信文をコピー</button><button class="btn" id="qsent" data-act="qsent" ${q.lines.length ? '' : 'disabled'}>${q.sent ? '「まだ」に戻す' : '出した'}</button></div></div>
-      <div class="qcols"><div class="qe"><div class="qf">${F('宛先', 'to', { ph: '会社名' })}${F('担当', 'person')}${F('見積番号', 'no')}<label class="f">日付<input type="date" id="qf-date" value="${esc(q.date)}" data-set="q" data-k="date"></label>${F('備考', 'note')}${F('有効期限', 'valid')}${F('納期', 'delivery')}</div>
-      <div class="scroll" style="margin-top:22px"><table class="ql"><thead><tr><th>品番</th><th class="n">原価</th><th class="n">上乗せ %</th><th class="n">単価 円</th><th class="n">数量</th><th class="n">金額</th><th class="n">1本の利益</th><th></th></tr></thead><tbody>
-      ${ls.map(({ l, i, e, cost, miss, run }) => { const moved = Math.abs(cost - l.costAt) >= 0.5; return `<tr><td>${e ? `<button class="code" id="ql-${i}" data-act="open" data-v="${esc(l.item)}">${esc(e.name)}</button>` : `${esc(l.name)}<br><small>品番は削除済み</small>`}${moved ? `<br><small class="dot">原価が${yen(l.costAt)}から変わりました</small> <button class="txt" id="re-${i}" data-act="recalc" data-i="${i}">単価を計算し直す</button>` : ''}${miss.length ? `<br><small class="dot">計算に入っていない：${esc(miss.map(m => m.replace(/　/g, ' ')).join('、'))}</small>` : ''}${q.sent && e ? `<label class="won">決まった単価${inp('lw-' + i, l.won, { set: 'won', i, min: 1, max: 99999999, label: '決まった単価', ph: '円' })}</label>` : ''}</td>
-        <td class="n">${yen(cost)}${run ? `<br><small>1回${run.toLocaleString()}本の時</small>` : ''}</td><td class="n add">${inp('la-' + i, (Math.round((l.unit / cost - 1) * 1000) / 10).toFixed(1), { set: 'line', k: 'add', i, min: -99, max: 999, label: '上乗せ', must: 1 })}</td><td class="n">${inp('lu-' + i, l.unit, { set: 'line', k: 'unit', i, min: 1, max: 99999999, label: '単価', must: 1 })}${l.won ? '' : l.by ? `<small class="guess">${esc(l.by)}</small>` : hintPrice(e, cost, i, l.unit)}</td><td class="n">${inp('lq-' + i, l.qty, { set: 'line', k: 'qty', i, min: 1, max: 9999999, int: 1, label: '数量', must: 1 })}</td><td class="n fig">${yen(l.unit * l.qty)}</td><td class="n">${sign(l.unit - cost)}円</td><td><button class="x" id="lx-${i}" data-act="delline" data-i="${i}">外す</button></td></tr>`; }).join('')}</tbody></table></div>
-      <div class="tools" style="margin-bottom:0">${pickItem('品番を足す', 'addline', '', { set: 'addline' })}${q.lines.length > 1 ? `<label class="f" style="width:150px">全部に同じ上乗せ %${inp('qall', '', { set: 'qall', min: -99, max: 999, label: '全部に同じ上乗せ' })}</label>` : ''}<span class="sp"></span><button class="x" id="delq" data-act="delquote">この見積書を削除</button></div></div>
-      <div class="paper"><h1>見積書</h1><div class="ptop"><div><p class="to">${esc(q.to) || '　'}　御中</p></div><div class="r">${q.no ? `見積番号　${esc(q.no)}<br>` : ''}${esc(jdate(q.date))}<br><b>株式会社 見本パイプ</b><br>〒000-0000<br>見本県見本市見本町1-2-3${q.person ? `<br>担当　${esc(q.person)}` : ''}</div></div>
+    const side2 = ({ l, i, e, cost, miss, run }) => `<div class="mg"><span class="n" title="原価">${yen(cost)}</span>${inp('la-' + i, (Math.round((l.unit / cost - 1) * 1000) / 10).toFixed(1).replace(/^-0\.0$/, '0.0'), { set: 'line', k: 'add', i, min: -99, max: 999, label: '上乗せ', must: 1 })}<span class="n ${l.unit < Math.round(cost) ? 'dot' : ''}" title="1本の利益">${sign(l.unit - cost)}円</span><button class="x" id="lx-${i}" data-act="delline" data-i="${i}">外す</button>
+      ${run ? `<p>1回${run.toLocaleString()}本で作る時の原価</p>` : ''}${Math.abs(cost - l.costAt) >= 0.5 ? `<p class="dot">原価が${yen(l.costAt)}から変わりました　<button class="txt" id="re-${i}" data-act="recalc" data-i="${i}">単価を計算し直す</button></p>` : ''}${miss.length ? `<p class="dot">計算に入っていない：${esc(miss.map(m => m.replace(/　/g, ' ')).join('、'))}</p>` : ''}${l.won ? '' : l.by ? `<p>${esc(l.by)}</p>` : hintPrice(e, cost, i, l.unit)}${q.sent && e ? `<label class="won">決まった単価${inp('lw-' + i, l.won, { set: 'won', i, min: 1, max: 99999999, label: '決まった単価', ph: '円' })}</label>` : ''}</div>`;
+    main.innerHTML = `<div class="work">${side}<div class="body qd"><div class="bar"><div class="t"><h2>見積書</h2><p class="sub">${[q.sent ? `${jdate(q.sent)}に出しました` : '', q.due && !q.sent ? `<span class="${q.due <= today() ? 'dot' : ''}">回答期限　${jdate(q.due)}</span>` : '', q.hope ? `希望納期　${jdate(q.hope)}` : '', q.subject ? `件名「${esc(q.subject)}」` : ''].filter(Boolean).join('　') || '紙の上に、そのまま書けます'}</p></div><dl class="sums"><div><dt>作る時間</dt><dd>${work ? (work / 3600).toLocaleString('ja-JP', { maximumFractionDigits: 1 }) : 0}<i>時間</i></dd></div><div><dt>利益</dt><dd>${jp(gain)}<i>円</i></dd></div><div><dt>利益率</dt><dd>${pct(sub ? gain / sub : 0)}</dd></div><div class="now"><dt>小計（税抜）</dt><dd id="qsum">${jp(sub)}<i>円</i></dd></div></dl><div class="acts"><button class="btn" id="qreply" data-act="qreply" ${q.lines.length ? '' : 'disabled'}>返信文をコピー</button><button class="btn" id="qsent" data-act="qsent" ${q.lines.length ? '' : 'disabled'}>${q.sent ? '「まだ」に戻す' : '出した'}</button><button class="btn ${q.sent ? '' : 'main'}" id="print" data-act="print" ${q.lines.length ? '' : 'disabled'}>印刷・PDF</button></div></div>
+      <div class="paper"><h1>見積書</h1><div class="ptop"><label class="to">${inp('qf-to', q.to, { set: 'q', k: 'to', text: 1, ph: '会社名', label: '宛先' })}<span class="po">${esc(q.to) || '　'}</span><span class="on">御中</span></label><div class="r">${F('見積番号', 'no')}<label><span>日付</span><input type="date" id="qf-date" value="${esc(q.date)}" data-set="q" data-k="date"><span class="po">　${esc(jdate(q.date))}</span></label><p class="co"><b>株式会社 見本パイプ</b><br>〒000-0000<br>見本県見本市見本町1-2-3</p>${F('担当', 'person')}</div></div>
       <p class="pay"><span>お見積金額（税込）</span><b>${yen(sub + tax)}</b></p>
-      <table><thead><tr><th>品番・仕様</th><th class="n">数量</th><th class="n">単価</th><th class="n">金額</th></tr></thead><tbody>${ls.map(({ l, e }) => `<tr><td>${esc(e ? e.name : l.name)}${e ? `<br><small>${esc(e.pipe.mat)}　${dims(e.pipe)}　${finish(e.spec)}</small>` : ''}</td><td class="n">${l.qty.toLocaleString()}本</td><td class="n">${yen(l.unit)}</td><td class="n">${yen(l.unit * l.qty)}</td></tr>`).join('') || '<tr><td colspan="4"><small>品番を足してください</small></td></tr>'}
-      <tr class="tt"><td colspan="2"></td><td>小計</td><td class="n">${yen(sub)}</td></tr><tr class="tt"><td colspan="2"></td><td>消費税 10%</td><td class="n">${yen(tax)}</td></tr><tr class="tt z"><td colspan="2" style="border-top:0"></td><td>合計</td><td class="n">${yen(sub + tax)}</td></tr></tbody></table>
-      ${q.valid || q.delivery || q.note ? `<p class="pn">${[q.delivery && '納期　' + q.delivery, q.valid && '有効期限　' + q.valid, q.note && '備考　' + q.note].filter(Boolean).map(esc).join('\n')}</p>` : ''}</div></div></div></div>`;
+      <div class="qt"><div class="qr h"><div>品番・仕様</div><div class="n">数量</div><div class="n">単価</div><div class="n">金額</div><div class="gap"></div><div class="mg"><span class="n">原価</span><span class="n">上乗せ %</span><span class="n">1本の利益</span><span></span></div></div>
+      ${ls.map(x => { const { l, i, e } = x; return `<div class="qr"><div>${e ? `<button class="code" id="ql-${i}" data-act="open" data-v="${esc(l.item)}">${esc(e.name)}</button><small>${esc(e.pipe.mat)}　${dims(e.pipe)}　${finish(e.spec)}</small>` : `<b class="fig">${esc(l.name)}</b><small class="noprint">品番は削除済み</small>`}</div><div class="n">${inp('lq-' + i, l.qty, { set: 'line', k: 'qty', i, min: 1, max: 9999999, int: 1, label: '数量', must: 1 })}<span class="po">${l.qty.toLocaleString()}本</span></div><div class="n">${inp('lu-' + i, l.unit, { set: 'line', k: 'unit', i, min: 1, max: 99999999, label: '単価', must: 1 })}<span class="po">${yen(l.unit)}</span></div><div class="n fig">${yen(l.unit * l.qty)}</div><div class="gap"></div>${side2(x)}</div>`; }).join('')}</div>
+      <div class="qadd">${pickItem('品番を足す', 'addline', '', { set: 'addline' })}${q.lines.length > 1 ? `<label class="f" style="width:150px">全部に同じ上乗せ %${inp('qall', '', { set: 'qall', min: -99, max: 999, label: '全部に同じ上乗せ' })}</label>` : ''}</div>
+      <div class="qsum"><span>小計</span><b>${yen(sub)}</b><span>消費税 10%</span><b>${yen(tax)}</b><span class="z">合計</span><b class="z">${yen(sub + tax)}</b></div>
+      <div class="pn">${F('納期', 'delivery', { ph: '例　ご注文から3週間' })}${F('有効期限', 'valid', { ph: '例　発行から1か月' })}${F('備考', 'note')}</div></div>
+      <p class="n noprint" style="margin-top:14px;text-align:left"><button class="x" id="delq" data-act="delquote">この見積書を削除</button></p></div></div>`;
   }
   function dealRow(x) { const e = entry(x.item), cost = e ? calcFor(e, x.qty).now.total : x.costAt; return { x, e, cost, gain: x.final - cost, rate: (x.final - cost) / x.final }; }
   const latest = () => { const m = new Map(); S.work.deals.forEach(x => { const o = m.get(x.item); if (!o || x.date > o.date) m.set(x.item, x); }); return [...m.values()]; };
@@ -180,13 +197,15 @@
     const g = C.expect(all.map(dealRow).filter(r => r.e).map(r => ({ name: r.e.name, od: r.e.pipe.od, len: r.e.pipe.len, mat: r.e.pipe.mat, bends: r.e.spec.bends, ratio: r.x.final / r.cost })), { ...e.pipe, bends: e.spec.bends }, cost);
     return g && { price: g.price, from: `似た ${g.used[0]}${g.used.length > 1 ? `ほか${g.used.length - 1}件` : ''} から` };
   }
-  function hintPrice(e, cost, i, unit) { const g = e && guess(e, cost); return !g ? '' : `<small class="guess">${esc(g.from)}<br>${g.price === Math.round(unit) ? `${yen(g.price)}と同じ` : `<button class="txt" id="lg-${i}" data-act="useguess" data-i="${i}" data-v="${g.price}">${yen(g.price)}にする</button>`}</small>`; }
+  function hintPrice(e, cost, i, unit) { const g = e && guess(e, cost); return !g ? '' : `<p>${esc(g.from)}　${g.price === Math.round(unit) ? `${yen(g.price)}と同じ` : `<button class="txt" id="lg-${i}" data-act="useguess" data-i="${i}" data-v="${g.price}">${yen(g.price)}にする</button>`}</p>`; }
+  function follow(n, keys) { if (n.at !== U.id && entry(U.id) && keys.every(k => n[k] == null)) n.item = n.at = U.id; if (!entry(n.item)) n.item = ''; return n; }
   function vDeal() {
-    const n = U.deal ||= { item: entry(U.id) ? U.id : D0.items[0].code, date: today() }, e = entry(n.item), all = S.work.deals.map(dealRow), rs = (U.old ? all : latest().map(dealRow)).sort((a, b) => a.rate - b.rate), avg = rs.length ? rs.reduce((s, r) => s + r.rate, 0) / rs.length : 0, top = Math.max(0.01, ...rs.map(r => Math.abs(r.rate))), older = all.length - latest().length;
+    const n = follow(U.deal ||= { date: today() }, ['qty', 'ours', 'their', 'final']), e = entry(n.item), all = S.work.deals.map(dealRow), rs = (U.old ? all : latest().map(dealRow)).sort((a, b) => a.rate - b.rate), avg = rs.length ? rs.reduce((s, r) => s + r.rate, 0) / rs.length : 0, top = Math.max(0.01, ...rs.map(r => Math.abs(r.rate))), older = all.length - latest().length, wait = waiting4();
     const df = (name, k, o) => field(name, 'd-' + k, n[k], { set: 'deal', k, min: 1, max: 99999999, ...o });
-    main.innerHTML = `<div class="page">${steps(5)}<div class="phead" style="margin-top:22px"><div><h2>決まった値段</h2><p class="sub">記録すると、高い品・安い品が分かり、次の見積書に単価の目安が出ます。</p></div><span class="sp"></span><button class="btn" id="dcsv" data-act="dealcsv" ${rs.length ? '' : 'disabled'}>CSVに書き出す</button></div>
+    main.innerHTML = `<div class="page"><div class="phead"><div><h2>決まった値段</h2><p class="sub">記録すると、高い品・安い品が分かり、次の見積書に単価の目安が出ます。</p></div><span class="sp"></span><button class="btn" id="dcsv" data-act="dealcsv" ${rs.length ? '' : 'disabled'}>CSVに書き出す</button></div>
       <div class="dform">${pickItem('品番', 'd-item', n.item, { set: 'deal', k: 'item', wide: 'w2' })}<label class="f">日付<input type="date" id="d-date" value="${esc(n.date)}" data-set="deal" data-k="date"></label>${df('本数', 'qty', { int: 1 })}${df('当社が出した単価', 'ours')}${df('相手の値段', 'their')}${df('決まった単価', 'final')}<button class="btn main" id="dadd" data-act="adddeal">記録する</button></div>
       ${e ? `<p class="sub" style="margin-top:8px">${esc(e.name)} の今の原価 ${yen(calcFor(e, n.qty).now.total)}</p>` : ''}
+      ${wait.length ? `<div class="sec"><h3>返事を待っている見積書</h3><p class="sub" style="margin:-4px 0 8px">見積書を開いて「決まった単価」を入れると、下の記録にも入ります。</p><ul class="kin">${wait.map(q => `<li><button class="txt" id="dw-${q.id}" data-act="openq" data-v="${q.id}">${esc(q.to || '宛先なし')}</button><span>${yen(q.lines.reduce((s, l) => s + l.unit * l.qty, 0))}</span><small>${jdate(q.sent)}に出しました　${q.lines.length}件</small></li>`).join('')}</ul></div>` : ''}
       <div class="sec"><div class="phead" style="margin-bottom:8px"><h3 style="margin:0">利益率の低い順${rs.length > 1 ? `　<span class="sub" style="font-weight:400">平均 ${pct(avg)}</span>` : ''}</h3><span class="sp"></span>${older ? `<label class="ck"><input type="checkbox" id="dold" data-set="old" ${U.old ? 'checked' : ''}>前の記録も出す（${older}件）</label>` : ''}</div>
       ${rs.length ? `<div class="scroll"><table class="dt"><thead><tr><th>品番</th><th>日付</th><th class="n">本数</th><th class="n">当社</th><th class="n">相手</th><th class="n">決まった単価</th><th class="n">原価</th><th class="n">1本の利益</th><th>利益率</th><th></th></tr></thead><tbody>${rs.map(({ x, e, cost, gain, rate }) => `<tr><td>${e ? `<button class="code" id="dg-${x.id}" data-act="open" data-v="${esc(x.item)}">${esc(e.name)}</button>` : `<b>${esc(x.name)}</b><br><small>品番は削除済み</small>`}</td><td><small>${esc(jdate(x.date))}</small></td><td class="n">${x.qty ? x.qty.toLocaleString() : ''}</td><td class="n">${x.ours ? yen(x.ours) : ''}</td><td class="n">${x.their ? yen(x.their) : ''}</td><td class="n fig">${yen(x.final)}</td><td class="n">${yen(cost)}${Math.abs(cost - x.costAt) >= 0.5 ? `<br><small>記録時 ${yen(x.costAt)}</small>` : ''}</td><td class="n">${sign(gain)}円</td><td class="rate"><span class="${gain < 0 ? 'dot' : ''}">${pct(rate)}</span><i class="${rate < 0 ? 'neg' : ''}" style="--w:${(Math.abs(rate) / top * 100).toFixed(1)}%"></i></td><td><button class="x" id="dx-${x.id}" data-act="deldeal" data-v="${x.id}">削除</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">まだ記録がありません。</p>'}</div></div>`;
   }
@@ -205,7 +224,7 @@
   }
   function priceRows() {
     const q = U.pf.normalize('NFKC').toLowerCase().trim(), all = priceList(U.kind), hit = all.filter(r => (!U.only || r.changed) && (!q || (r.name + ' ' + (r.spec || '') + ' ' + (r.sup || '')).normalize('NFKC').toLowerCase().includes(q))), MAX = 100, rates = U.kind === 'rates';
-    $('#pbody').innerHTML = hit.slice(0, MAX).map(r => `<tr><td><b class="fig">${esc(r.name)}</b>${r.hint ? `<br><small class="${r.ask ? 'dot' : ''}">${esc(r.hint)}</small>` : ''}</td>${rates ? '' : `<td>${esc(r.spec)}${r.spec && r.sup ? '<br>' : ''}<small>${esc(r.sup)}</small></td>`}<td class="n">${r.first == null ? '<small>追加</small>' : r.first.toLocaleString()}</td>
+    $('#pbody').innerHTML = hit.slice(0, MAX).map(r => `<tr><td><b class="fig">${esc(r.name)}</b>${r.hint ? `<br><small class="${r.ask ? 'dot' : ''}">${esc(r.hint)}</small>` : ''}</td>${rates ? '' : `<td>${esc(r.spec)}${r.spec && r.sup ? '　' : ''}<small>${esc(r.sup)}</small></td>`}<td class="n">${r.first == null ? '<small>追加</small>' : r.first.toLocaleString()}</td>
       <td class="n">${inp('pr-' + r.code, r.now, { set: 'price', k: r.code, min: 0.01, max: 9999999, label: r.name + 'の単価', cls: r.changed ? 'up' : '' })}<span class="u">${r.unit}</span></td>${rates ? '' : `<td><small>${esc(r.used.slice(0, 3).join('、'))}${r.used.length > 3 ? ` ほか${r.used.length - 3}件` : ''}</small></td>`}<td>${r.changed ? `<button class="x" id="pb-${esc(r.code)}" data-act="priceback" data-v="${esc(r.code)}">${r.first == null ? '削除' : '元に戻す'}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6"><small>${U.only ? '変更した単価はありません' : '見つかりません'}</small></td></tr>`;
     $('#pcount').textContent = hit.length > MAX ? `${hit.length}件のうち${MAX}件を表示。探して絞り込んでください` : `${hit.length}件`;
   }
@@ -282,7 +301,7 @@
         untoast(); drawImp(); $('#imp').showModal(); return;
       }
       const d = { id: j.id, name: f.name, pages: j.pages };
-      S.change(w => { w.drawings[to] = d; }); refresh(draw); toast('図面を登録しました', true);
+      S.change(w => { w.drawings[to] = d; }); refresh(draw); toast(j.more ? `図面を登録しました。${j.pages.length + 1}ページ目から後の${j.more}ページは入っていません` : '図面を登録しました', true, j.more ? 9000 : 0);
     } catch (e) { toast(e.message, false, 7000); }
   }
   const hasFile = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -308,7 +327,12 @@
       item.spec.bends = pick('bends', item.spec.bends); item.spec.welds.forEach(k => { if (Math.abs(k.od - od0) < 0.05) k.od = item.pipe.od; });
       if (item.pipe.t * 2 >= item.pipe.od) item.pipe.t = Math.round(item.pipe.od * 10 / 4) / 10;
       if (q.parts) item.spec.parts = structuredClone(q.parts); if (q.painted != null) item.spec.painted = q.painted; if (q.R) item.spec.R = q.R;
-      w.items.push(item); if (q.drawing) w.drawings[id] = q.drawing; if (x && w.picks[e.id]) w.picks[id] = structuredClone(w.picks[e.id]);
+      w.items.push(item); if (q.drawing) w.drawings[id] = q.drawing; S.dropped = 0;
+      if (['mat', 'od', 't'].some(k => item.pipe[k] !== e.pipe[k]) && x && item.price != null) { item.price = null; S.dropped++; }
+      if (x && w.picks[e.id]) {
+        const shape = o => JSON.stringify([o.pipe.mat, o.pipe.od, o.pipe.t, o.pipe.len, o.spec.bends, o.spec.R ?? null, !!o.spec.painted]), same = shape(item) === shape(e), parts = JSON.stringify(item.spec.parts) === JSON.stringify(e.spec.parts), p = structuredClone(w.picks[e.id]);
+        Object.keys(p).forEach(k => { if (typeof p[k] === 'object' && !(/^part\d/.test(k) ? parts : same)) { delete p[k]; S.dropped++; } }); if (Object.keys(p).length) w.picks[id] = p;
+      }
       return id;
   }
   const custom = (w = S.work) => w.items.find(x => x.id === U.id), quote = (w = S.work) => w.quotes.find(x => x.id === U.quote);
@@ -329,8 +353,12 @@
     jump: t => { const r = $('#r-' + t.dataset.v); r.scrollIntoView({ block: 'center' }); const b = r.querySelector('button,input'); if (b) b.focus({ preventScroll: true }); return STAY; },
     addpart: () => { S.change(w => { custom(w).spec.parts.push(['', 1]); }); U.focus = 'p-c' + (custom().spec.parts.length - 1); }, delpart: t => S.change(w => { custom(w).spec.parts.splice(+t.dataset.i, 1); dropPick(w, 'part', +t.dataset.i); }),
     addweld: () => { S.change(w => { const x = custom(w); x.spec.welds.push({ od: x.pipe.od, n: 1 }); }); U.focus = 'w-h' + (custom().spec.welds.length - 1); }, delweld: t => S.change(w => { custom(w).spec.welds.splice(+t.dataset.i, 1); ['weld', 'wtack'].forEach(n => dropPick(w, n, +t.dataset.i)); }),
-    delitem: () => { const n = custom().name; S.change(w => { w.items = w.items.filter(x => x.id !== U.id); delete w.picks[U.id]; delete w.drawings[U.id]; delete w.lots[U.id]; delete w.inspect[U.id]; }); go('list'); toast(`${n} を削除しました`, true); },
-    toquote: () => { S.change(w => { let q = w.quotes.find(x => x.id === U.quote) || w.quotes[0] || newQuote(w); U.quote = q.id; addLine(q, U.id); }); go('quote', U.quote); toast('見積書に入れました', true); },
+    delitem: () => { const n = custom().name; S.change(w => { w.items = w.items.filter(x => x.id !== U.id); delete w.picks[U.id]; delete w.drawings[U.id]; delete w.lots[U.id]; delete w.inspect[U.id]; delete w.plans[U.id]; delete w.make[U.id]; }); go('list'); toast(`${n} を削除しました`, true); },
+    toquote: () => {
+      const open = S.work.quotes.filter(x => !x.sent), q0 = open.find(x => x.id === U.quote) || open[0], had = q0 && q0.lines.some(l => l.item === U.id);
+      if (had) { go('quote', q0.id); toast(`${entry(U.id).name} は、この見積書にもう入っています`); return STAY; }
+      S.change(w => { const q = q0 ? w.quotes.find(x => x.id === q0.id) : newQuote(w); U.quote = q.id; addLine(q, U.id); }); go('quote', U.quote); toast(`${q0 && q0.to ? `${q0.to}の` : q0 ? '' : '新しい'}見積書に入れました`, true);
+    },
     newq: () => { S.change(w => { U.quote = newQuote(w).id; }); go('quote', U.quote); $('#qf-to').focus(); },
     delquote: () => { S.change(w => { w.quotes = w.quotes.filter(x => x.id !== U.quote); }); U.quote = null; toast('見積書を削除しました', true); },
     delline: t => { S.change(w => { quote(w).lines.splice(+t.dataset.i, 1); }); toast('外しました', true); },
@@ -340,9 +368,9 @@
     qreply: () => { navigator.clipboard.writeText(replyText(quote())).then(() => toast('返信文をコピーしました。メールに貼り付けて、見積書のPDFを付けてください', false, 6000), () => toast('コピーできませんでした')); return STAY; },
     useguess: t => S.change(w => { const l = quote(w).lines[+t.dataset.i], e = entry(l.item); l.unit = +t.dataset.v; delete l.by; if (e) l.costAt = calcFor(e, l.qty).now.total; }),
     adddeal: () => {
-      const n = U.deal, e = entry(n.item); if (!n.final) { U.focus = 'd-final'; return void toast('決まった単価を入れてください'); } if (!n.date) return void toast('日付を入れてください');
+      const n = U.deal, e = entry(n.item); if (!e) { U.focus = 'd-item'; return void toast('品番を選んでください'); } if (!n.final) { U.focus = 'd-final'; return void toast('決まった単価を入れてください'); } if (!n.date) return void toast('日付を入れてください');
       S.change(w => { w.deals.unshift({ id: S.nextId('d'), item: n.item, name: e.name, date: n.date, qty: n.qty || null, ours: n.ours || null, their: n.their || null, final: n.final, costAt: calcFor(e, n.qty).now.total }); });
-      U.deal = { item: n.item, date: n.date }; toast('記録しました', true);
+      U.deal = { item: n.item, date: n.date, at: n.at }; toast('記録しました', true);
     },
     deldeal: t => { S.change(w => { w.deals = w.deals.filter(x => x.id !== t.dataset.v); }); toast('記録を削除しました', true); },
     dealcsv: () => { csv('決まった値段', [['品番', '日付', '本数', '当社が出した単価 円', '相手の値段 円', '決まった単価 円', '今の原価 円', '記録した時の原価 円', '1本の利益 円', '利益率 %'], ...S.work.deals.map(dealRow).map(({ x, e, cost, gain, rate }) => [e ? e.name : x.name, x.date, x.qty ?? '', x.ours ?? '', x.their ?? '', x.final, cost.toFixed(2), x.costAt.toFixed(2), gain.toFixed(2), (rate * 100).toFixed(1)])]); return STAY; },
@@ -352,7 +380,7 @@
     pickprice: () => { pickFile('price', '.xlsx,.xlsm'); return STAY; }, kind: t => { U.kind = t.dataset.v; U.only = false; U.pf = ''; U.padd = {}; }, priceback: t => changePrice(U.kind, [{ code: t.dataset.v, price: null }], '手入力'),
     addprice: () => { const a = U.padd, pipe = U.kind === 'pipes', code = String(a.code || '').normalize('NFKC').trim(); if (!code || !a.price || (pipe && (!a.mat || !a.od || !a.t))) return void toast('すべての欄を入れてください'); if (nowOf(U.kind, code) != null) return void toast('同じ品番がすでにあります。上の表で単価を直してください'); if (pipe && a.t * 2 >= a.od) return void toast('肉厚が外径の半分以上になっています'); changePrice(U.kind, [pipe ? { code, price: a.price, mat: a.mat, od: a.od, t: a.t, sup: '' } : { code, price: a.price }], '手入力'); U.padd = {}; },
     closeimp: () => { $('#imp').close(); }, applyimp: () => { const m = U.imp, list = m.changed.concat(m.news).filter(r => !m.off.has(r.code)).map(({ from, ...r }) => r); $('#imp').close(); U.kind = m.kind; changePrice(m.kind, list, m.file); },
-    undo: () => undo(), reload: () => { location.reload(); return STAY; },
+    undo: () => undo(), reload: () => { S.leaving = true; location.reload(); return STAY; },
     csv: () => { const e = entry(U.id), c = calc(e); csv(`原価_${e.name}`, [['区分', '工程', '計算書 円', '図面・表 円', '使う金額 円', '1本の時間 秒', '出どころ'], ...c.rows.map(r => { const p = c.picks[r.key], hand = p && typeof p === 'object'; return [GROUPS.find(g => g[0] === r.group)[1], r.label, r.a ? r.a.amount.toFixed(2) : '', r.b ? r.b.amount.toFixed(2) : '', C.used(r, p, c.def).amount.toFixed(2), r.unit === '分' && C.used(r, p, c.def).min != null ? (C.used(r, p, c.def).min * 60 * (1 + (C.used(r, p, c.def).from === 'a' ? 0 : r.up || 0))).toFixed(1) : '', hand ? '手入力' : (p || c.def) === 'a' ? '計算書' : r.b ? srcText(r.b) : '']; }), ['運賃・梱包材', '', c.a ? c.a.freight.toFixed(2) : '', c.b.freight.toFixed(2), c.now.freight.toFixed(2), '', ''], ['原価', '', c.a ? c.a.total.toFixed(2) : '', c.b.total.toFixed(2), c.now.total.toFixed(2), C.times(c.rows, c.picks, c.def).full.toFixed(1), '']]); return STAY; },
     csvall: () => { csv('品番の原価', [['品番', '材質', '外径', '肉厚', '長さ', '計算書 円', '図面・表 円', '使う原価 円', '1本の時間 秒'], ...entries().map(e => { const c = calc(e); return [e.name, e.pipe.mat, e.pipe.od, e.pipe.t, e.pipe.len, c.a ? c.a.total.toFixed(2) : '', c.b.total.toFixed(2), c.now.total.toFixed(2), C.times(c.rows, c.picks, c.def).full.toFixed(1)]; })]); return STAY; },
     view: t => { const c = t.dataset.v; openView(c + ' の図面', noDraw ? [''] : [`img/${encodeURIComponent(c)}.png`]); return STAY; },
@@ -372,7 +400,7 @@
     line: (k, i, v) => S.change(w => { const l = quote(w).lines[i], e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; if (k === 'add') l.unit = Math.max(1, Math.round(cost * (1 + v / 100))); else l[k] = v; if (k !== 'qty') { l.costAt = cost; delete l.by; } }),
     qall: (k, i, v) => { if (v == null) return; S.change(w => { quote(w).lines.forEach(l => { const e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; l.unit = Math.max(1, Math.round(cost * (1 + v / 100))); l.costAt = cost; delete l.by; }); }); toast(`${quote().lines.length}行に${v}%の上乗せを付けました`, true); },
     tb: (k, i, v) => { U.table = v; U.bends = 1; U.edit = null; }, bd: (k, i, v) => { U.bends = +v; U.edit = null; },
-    won: (k, i, v) => S.change(w => { const q = quote(w), l = q.lines[i], e = entry(l.item), key = q.id + ':' + l.item + ':' + i, d = w.deals.find(x => x.from === key); if (v == null) { delete l.won; w.deals = w.deals.filter(x => x.from !== key); return; } l.won = v; const o = { item: l.item, name: e.name, date: d ? d.date : today(), qty: l.qty, ours: l.unit, final: v, costAt: calcFor(e, l.qty).now.total }; if (d) Object.assign(d, o); else w.deals.unshift({ id: S.nextId('d'), their: null, from: key, ...o }); }),
+    won: (k, i, v) => S.change(w => { const q = quote(w), l = q.lines[i], e = entry(l.item), key = q.id + ':' + l.lid, d = w.deals.find(x => x.from === key); if (v == null) { delete l.won; w.deals = w.deals.filter(x => x.from !== key); return; } l.won = v; const o = { item: l.item, name: e.name, date: d ? d.date : today(), qty: l.qty, ours: l.unit, final: v, costAt: calcFor(e, l.qty).now.total }; if (d) Object.assign(d, o); else w.deals.unshift({ id: S.nextId('d'), their: null, from: key, ...o }); }),
     n: (k, i, v) => { U.newq[k] = v; },
     lot: (k, i, v) => S.change(w => { if (v == null) delete w.lots[k]; else w.lots[k] = v; }),
     deal: (k, i, v) => { if (k === 'item') { if (!v) return void (U.typed = null); const p = itemOf(v, 'd-item'); if (p.err) return p.err; v = p.id; } U.deal[k] = v; if (k === 'item') ['ours', 'their', 'final', 'qty'].forEach(f => { delete U.deal[f]; }); }, old: (k, i, v) => { U.old = v; },
@@ -400,7 +428,7 @@
   ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, () => { down = false; if (waiting) setTimeout(flush, 0); }, true));
   document.addEventListener('change', e => {
     const t = e.target.closest('[data-set]'); if (!t) return;
-    const r = read(t), err = r.bad || SET[t.dataset.set](t.dataset.k, t.dataset.i, r.v);
+    const r = read(t), err = r.bad || SET[t.dataset.set](t.dataset.k, t.dataset.i, r.v); U.bad = typeof err === 'string';
     if (typeof err === 'string') toast(err);
     later();
   });
@@ -434,9 +462,11 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
     a.download = name.replace(/[\\/:*?"<>|]/g, '_') + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
+  const clash = $('#clash'); clash.addEventListener('cancel', e => e.preventDefault()); clash.addEventListener('close', () => { if (S.status === 'conflict') clash.showModal(); });
   let toastT; const untoast = () => { clearTimeout(toastT); const t = $('#toast'); if (t.matches(':popover-open')) t.hidePopover(); };
-  function toast(msg, canUndo, ms) { untoast(); const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${canUndo ? '<button class="txt" data-act="undo">元に戻す</button>' : ''}`; t.showPopover(); toastT = setTimeout(untoast, ms || (canUndo ? 7000 : 3500)); }
-  S.onStatus = () => { const s = $('#status'), m = { saved: S.at ? `${S.at.getHours()}:${String(S.at.getMinutes()).padStart(2, '0')} に保存しました` : '', saving: '保存しています', error: '保存できていません。自動でやり直します', conflict: '別の画面で変更されています <button class="btn" data-act="reload">読み込み直す</button>' }; s.innerHTML = m[S.status]; s.classList.toggle('bad', S.status === 'error' || S.status === 'conflict'); };
+  function toast(msg, canUndo, ms) { canUndo = canUndo && S.fresh; untoast(); const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${canUndo ? '<button class="txt" data-act="undo">元に戻す</button>' : ''}`; t.showPopover(); toastT = setTimeout(untoast, ms || (canUndo ? 7000 : 3500)); }
+  S.onChange = () => { if ($('#toast [data-act=undo]')) untoast(); };
+  S.onStatus = () => { const s = $('#status'), m = { saved: S.at ? `${S.at.getHours()}:${String(S.at.getMinutes()).padStart(2, '0')} に保存しました` : '', saving: '保存しています', error: '保存できていません。自動でやり直します', conflict: '保存できていません' }; if (S.status === 'conflict' && !clash.open) clash.showModal(); s.innerHTML = m[S.status]; s.classList.toggle('bad', S.status === 'error' || S.status === 'conflict'); };
   Object.assign(VIEW, { list: vList, cost: vCost, quote: vQuote, deal: vDeal, price: vPrice }); OWN.rules = vRules;
   const draw = () => { if (LEAVE.now && LEAVE.now !== U.view) { LEAVE[LEAVE.now] && LEAVE[LEAVE.now](); } LEAVE.now = U.view; VIEW[U.view](); nav(); };
   function refresh(f) {
@@ -444,7 +474,30 @@
     ['.side', '#grid'].forEach((s, i) => { if ($(s) && pos[i]) [$(s).scrollTop, $(s).scrollLeft] = pos[i]; }); if (f === draw) scrollTo(0, y);
     const n = id && document.getElementById(id); if (n) { n.focus({ preventScroll: !U.focus }); if (n.tagName === 'INPUT' && n.select && n.type !== 'checkbox' && n.type !== 'search') n.select(); } U.focus = null;
   }
-  function nav() { const n = HOOK.count ? HOOK.count() : 0; $('#nav').innerHTML = VIEWS.map(([k, t]) => `<button id="nav-${k}" ${LATER.includes(k) ? 'class="later"' : ''} data-act="nav" data-v="${k}" ${k === U.view ? 'aria-current="page"' : ''}>${t}${k === 'arrive' && n ? `<em>${n}</em>` : ''}</button>`).join(''); document.title = (n ? `(${n}) ` : '') + '原価・見積｜見本'; }
+  function nav() {
+    const n = HOOK.count ? HOOK.count() : 0, cnt = { arrive: [n, '確かめていない図面'], quote: [S.work.quotes.filter(q => q.lines.length && !q.sent).length, '出していない見積書'], deal: [waiting4().length, '返事を待っている見積書'] };
+    const b = ([k, t], i) => `<button id="nav-${k}" data-act="nav" data-v="${k}" ${k === U.view ? 'aria-current="page"' : ''}>${i == null ? '' : `<i>${i + 1}</i>`}${t}${cnt[k] && cnt[k][0] ? `<em title="${cnt[k][1]}" aria-label="${cnt[k][1]} ${cnt[k][0]}件">${cnt[k][0]}</em>` : ''}</button>`;
+    $('#nav').innerHTML = `<ol class="flow">${FLOW.map((v, i) => `<li>${b(v, i)}</li>`).join('')}</ol><div class="more">${MORE.map(v => b(v)).join('')}</div>`; document.title = (n ? `(${n}) ` : '') + '原価・見積｜見本';
+  }
+  const gs = $('#gs'), gsl = $('#gsl');
+  function seek() {
+    const q = word(gs.value), hit = s => String(s || '').normalize('NFKC').toLowerCase().includes(q); if (!q) { gsl.hidden = true; return; }
+    const G = [['品番', entries().reverse().filter(e => hits(e, q)).map(e => ({ v: 'cost/' + e.id, name: e.name, sub: `${e.pipe.mat}　${dims(e.pipe)}`, side: yen(calc(e).now.total) }))],
+      ['見積書', S.work.quotes.filter(k => hit([k.to, k.no, k.person, k.subject, ...k.lines.map(l => l.name)].join(' '))).map(k => ({ v: 'quote/' + k.id, name: k.to || '宛先なし', sub: `${k.no || ''}　${k.lines.length}件`, side: stage(k) }))],
+      ['届いた図面', HOOK.seek ? HOOK.seek(hit) : []]].filter(g => g[1].length);
+    gsl.innerHTML = G.map(([t, l]) => `<p>${t}${l.length > 6 ? `　${l.length.toLocaleString()}件のうち6件` : ''}</p>${l.slice(0, 6).map(r => `<button type="button" data-act="seek" data-v="${esc(r.v)}"><b>${esc(r.name)}</b><small>${esc(r.sub)}</small><span class="sub">${esc(r.side)}</span></button>`).join('')}`).join('') || '<p style="padding-bottom:12px">見つかりません</p>';
+    gsl.hidden = false; const f = gsl.querySelector('button'); if (f) f.classList.add('on');
+  }
+  const unseek = () => { gsl.hidden = true; gs.value = ''; };
+  ACT.seek = t => { const v = t.dataset.v, i = v.indexOf('/'), view = v.slice(0, i), id = v.slice(i + 1); unseek(); gs.blur(); if (view === 'arrive') return ACT.totodo(t); go(view, id); return STAY; };
+  gs.addEventListener('focus', seek); gs.addEventListener('input', e => { if (!e.isComposing) seek(); });
+  gs.addEventListener('keydown', e => {
+    if (e.isComposing) return; const l = [...gsl.querySelectorAll('button')], i = l.findIndex(b => b.classList.contains('on'));
+    if (e.key === 'Escape') { unseek(); gs.blur(); } else if (e.key === 'Enter') { e.preventDefault(); if (l[i]) l[i].click(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && l.length) { e.preventDefault(); l[i] && l[i].classList.remove('on'); const n = l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length]; n.classList.add('on'); n.scrollIntoView({ block: 'nearest' }); }
+  });
+  addEventListener('pointerdown', e => { if (!gsl.hidden && !e.target.closest('.gs')) gsl.hidden = true; });
+  addEventListener('keydown', e => { if (e.key === '/' && !e.metaKey && !e.ctrlKey && !document.querySelector('dialog[open]') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { e.preventDefault(); gs.focus(); } });
   function render() { nav(); const cur = $('#nav [aria-current]'); if (cur) $('#nav').scrollLeft = cur.offsetLeft - $('#nav').offsetLeft - 60; refresh(draw); }
   function go(view, id) {
     U.view = view; U.edit = U.mrow = null; U.mm = {}; if (id) { if (view === 'quote') U.quote = id; else U.id = id; }
@@ -452,7 +505,7 @@
     if (decodeURIComponent(location.hash) !== h) history.pushState(null, '', h); render(); scrollTo(0, 0);
   }
   function fromHash() { const [v, i] = decodeURIComponent(location.hash.slice(1)).split('/'); U.view = VIEW[v] ? v : 'list'; if (v === 'cost' && i && entry(i)) U.id = i; if (v === 'quote' && i) U.quote = i; U.edit = null; render(); }
-  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, steps, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, go, refresh, draw, render, csv, pickFile, post, toast, untoast, today, jdate, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav };
+  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, go, refresh, draw, render, csv, pickFile, post, toast, untoast, today, jdate, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav, places, placeOf, plansOf, chosen, runOf, dealRow, follow, shape, noDrawOf: code => `img/${encodeURIComponent(code)}.png` };
   (window.Mods || []).forEach(f => f(ctx));
   addEventListener('popstate', fromHash); fromHash();
 })();

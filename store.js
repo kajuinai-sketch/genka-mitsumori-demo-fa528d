@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
-  const EMPTY = { rev: 0, picks: {}, asks: {}, items: [], quotes: [], table: {}, spec: {}, drawings: {}, prices: { parts: {}, pipes: {}, rates: {} }, log: [], rules: {}, lots: {}, deals: [], reads: [], partInfo: {}, partNo: {}, sales: {}, inspect: {}, arr: {}, senders: {}, meas: {}, seq: 0 };
-  const Store = { work: null, status: 'saved', at: null, onStatus: () => {}, undoStack: [] };
+  const EMPTY = { rev: 0, picks: {}, asks: {}, items: [], quotes: [], table: {}, spec: {}, drawings: {}, prices: { parts: {}, pipes: {}, rates: {} }, log: [], rules: {}, lots: {}, deals: [], reads: [], partInfo: {}, partNo: {}, sales: {}, inspect: {}, arr: {}, senders: {}, meas: {}, places: null, plans: {}, make: {}, actuals: [], seq: 0 };
+  const Store = { work: null, status: 'saved', at: null, onStatus: () => {}, onChange: () => {}, undoStack: [], fresh: false, leaving: false };
   let timer = null, busy = false, dirty = false;
   const set = s => { Store.status = s; if (s === 'saved') Store.at = new Date(); Store.onStatus(); };
   Store.load = async () => {
@@ -24,7 +24,8 @@
     const before = JSON.stringify({ ...Store.work, rev: 0 }); fn(Store.work);
     if (JSON.stringify({ ...Store.work, rev: 0 }) === before) return false;
     Store.undoStack.push(before); if (Store.undoStack.length > 60) Store.undoStack.shift();
-    queue(); return true;
+    Store.fresh = true; setTimeout(() => { Store.fresh = false; });
+    Store.onChange(); queue(); return true;
   };
   Store.undo = () => {
     const b = Store.undoStack.pop(); if (!b) return false;
@@ -32,6 +33,6 @@
   };
   Store.nextId = p => p + (++Store.work.seq);
   addEventListener('pagehide', () => { if (!timer || Store.status !== 'saving' || busy) return; clearTimeout(timer); const b = JSON.stringify(Store.work); fetch('/api/work', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b, keepalive: new Blob([b]).size < 63000 }).catch(() => {}); });
-  addEventListener('beforeunload', e => { if (Store.status === 'saving' || Store.status === 'error') e.preventDefault(); });
+  addEventListener('beforeunload', e => { if (!Store.leaving && Store.status !== 'saved') e.preventDefault(); });
   root.Store = Store;
 })(window);

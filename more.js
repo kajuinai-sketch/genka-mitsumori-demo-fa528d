@@ -50,13 +50,13 @@
   PICK.sales = async ([f]) => {
     const kind = U.sk || 'sale';
     if (f.size > 40e6) return toast('ファイルは40MBまでです'); toast('表を読んでいます', false, 60000);
-    try { const j = await post('/api/sales', f); S.change(w => { w.sales[kind] = { ...j, file: f.name, t: new Date().toISOString() }; }); if (U.view === 'sales') refresh(draw); toast(`${j.rows.length}社、${j.periods.length}期間を読みました`, true); }
+    try { const j = await post('/api/sales', f); S.change(w => { w.sales[kind] = { ...j, file: f.name, t: new Date().toISOString() }; }); if (U.view === 'sales') refresh(draw); toast(`${j.rows.length}社、${j.periods.length}期間を読みました${j.lost ? `。金額を読めない行が${j.lost}行あります` : ''}`, true); }
     catch (e) { toast(e.message, false, 9000); }
   };
   SET.sopt = (k, i, v) => S.change(w => { w.sales.opt ||= {}; if (v == null) delete w.sales.opt[k]; else w.sales.opt[k] = v; });
   ACT.salescsv = () => { const kind = U.sk, d = S.work.sales[kind], o = { ratio: 1.5, line: 5000, months: 12, ...(S.work.sales.opt || {}) }, v = X.salesView(d, { ...o, line: o.line * 1e4 }); csv(SK[kind].name + 'の変化', [[SK[kind].who, '前 円', '今 円', '増減 円', '倍率', '気づき'], ...v.rows.map(r => [r.name, Math.round(r.prev), Math.round(r.cur), Math.round(r.d), r.x == null ? '' : r.x.toFixed(2), r.notes.join('。')])]); return STAY; };
   const cam = { stream: null, video: Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true }), id: '', list: [], err: '', refs: new Map(), last: null, busy: false }, LEVEL = [['easy', 'ゆるい'], ['mid', 'ふつう'], ['hard', 'きびしい']];
-  const box = () => S.work.inspect[U.insp] || { refs: [], level: 'mid', log: [] }, edit = fn => S.change(w => { const b = w.inspect[U.insp] ||= { refs: [], level: 'mid', log: [] }; fn(b); });
+  const box = (id = U.insp) => S.work.inspect[id] || { refs: [], level: 'mid', log: [] }, edit = (fn, id = U.insp) => S.change(w => { const b = w.inspect[id] ||= { refs: [], level: 'mid', log: [] }; fn(b); });
   LEAVE.inspect = () => { if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; cam.video.srcObject = null; cam.last = null; };
   const photo = id => window.Share.photo(id);
   VIEW.inspect = () => {
@@ -94,27 +94,27 @@
   const grab = () => { const v = cam.video; if (!cam.stream || !v.videoWidth) { toast('先に「カメラを使う」を押してください'); return null; } return crop(v, v.videoWidth, v.videoHeight); };
   const save = c => new Promise((ok, ng) => c.toBlob(b => post('/api/photo', new Blob([b])).then(j => ok(j.id), ng), 'image/jpeg', 0.9));
   async function refsOf(ids) { return Promise.all(ids.map(async id => { if (!cam.refs.has(id)) { const im = new Image(); im.src = photo(id); try { await im.decode(); } catch { throw new Error('良品の写真が見つかりません。登録し直してください'); } cam.refs.set(id, toGray(im)); } return cam.refs.get(id); })); }
-  async function addRef(c) { const id = await save(c); edit(b => { b.refs.push(id); delete b.noise; }); }
-  async function check(c) {
+  async function addRef(c, item = U.insp) { const id = await save(c); edit(b => { b.refs.push(id); delete b.noise; }, item); }
+  async function check(c, id = U.insp) {
     if (cam.busy) return; cam.busy = true;
     try {
-      const b = box(), id = U.insp, refs = await refsOf(b.refs); let k = b.noise; if (k == null) k = I.noise(refs);
-      const r = I.judge(refs, toGray(c), b.level, k), wt = b.w && U.inw ? U.inw / b.w - 1 : null, heavy = wt != null && Math.abs(wt) > 0.03;
+      const b = box(id), inw = U.inw, refs = await refsOf(b.refs); let k = b.noise; if (k == null) k = I.noise(refs);
+      const r = I.judge(refs, toGray(c), b.level, k), wt = b.w && inw ? inw / b.w - 1 : null, heavy = wt != null && Math.abs(wt) > 0.03;
       const why = r.far ? '良品と大きく違います。品物か、置き方を確かめてください' : !r.ok ? `違う所が${r.blobs.length}か所あります` : heavy ? '見た目は同じですが、重さが違います' : '良品と同じです', ok = r.ok && !heavy;
-      cam.last = { id, ok, pic: c, msg: why, sub: [wt == null ? '' : `重さ ${sign(U.inw - b.w)}g（${pct(wt)}）`].filter(Boolean).join('　'), boxes: r.far ? [] : r.blobs.map(q => back(q, r.at)) };
-      const pid = ok ? null : await save(c); edit(q => { q.noise = k; q.log.push({ t: stamp(), ok, why, ...(wt == null ? {} : { w: U.inw }), ...(pid ? { pic: pid } : {}) }); if (q.log.length > 1000) q.log.splice(0, q.log.length - 1000); });
-      U.inw = null;
+      cam.last = { id, ok, pic: c, msg: why, sub: [wt == null ? '' : `重さ ${sign(inw - b.w)}g（${pct(wt)}）`].filter(Boolean).join('　'), boxes: r.far ? [] : r.blobs.map(q => back(q, r.at)) };
+      const pid = ok ? null : await save(c); edit(q => { q.noise = k; q.log.push({ t: stamp(), ok, why, ...(wt == null ? {} : { w: inw }), ...(pid ? { pic: pid } : {}) }); if (q.log.length > 1000) q.log.splice(0, q.log.length - 1000); }, id);
+      if (U.insp === id) U.inw = null; else toast(`${(entry(id) || {}).name || '前の品番'} の結果は ${ok ? '○' : '×'} でした`);
     } catch (e) { toast(e.message, false, 7000); } finally { cam.busy = false; if (U.view === 'inspect') refresh(draw); }
   }
   function back(q, at) { const a = at.deg * Math.PI / 180, cx = I.W / 2, cy = I.H / 2, u = q.x + q.w / 2 - cx - at.dx, v = q.y + q.h / 2 - cy - at.dy; return { x: Math.cos(a) * u + Math.sin(a) * v + cx - q.w / 2, y: -Math.sin(a) * u + Math.cos(a) * v + cy - q.h / 2, w: q.w, h: q.h }; }
   const stamp = () => { const d = new Date(); return `${today()}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`; };
   ACT.inspect = () => { const c = grab(); if (c) check(c); return STAY; };
-  ACT.addref = () => { if (!cam.stream) { pickFile('ref', 'image/*', true); return STAY; } const c = grab(); if (!c) return STAY; cam.last = null; addRef(c).then(() => { refresh(draw); toast('良品として登録しました', true); }).catch(e => toast(e.message)); return STAY; };
-  ACT.inspectfile = () => { if (!box().refs.length) { toast('先に良品の写真を登録してください'); return STAY; } pickFile('shot', 'image/*'); return STAY; };
+  ACT.addref = () => { if (!cam.stream) { cam.pickFor = U.insp; pickFile('ref', 'image/*', true); return STAY; } const c = grab(); if (!c) return STAY; cam.last = null; addRef(c).then(() => { refresh(draw); toast('良品として登録しました', true); }).catch(e => toast(e.message)); return STAY; };
+  ACT.inspectfile = () => { if (!box().refs.length) { toast('先に良品の写真を登録してください'); return STAY; } cam.pickFor = U.insp; pickFile('shot', 'image/*'); return STAY; };
   const open = async f => { let b; try { b = await createImageBitmap(f); } catch { throw new Error('写真を開けませんでした。JPEGかPNGで選んでください'); } return crop(b, b.width, b.height); };
-  PICK.ref = async fs => { try { for (const f of fs.slice(0, 8 - box().refs.length)) await addRef(await open(f)); toast('良品として登録しました', true); } catch (e) { toast(e.message, false, 7000); } refresh(draw); };
-  PICK.shot = async ([f]) => { try { await check(await open(f)); } catch (e) { toast(e.message, false, 7000); } };
-  ACT.wasok = () => { const c = cam.last.pic; addRef(c).then(() => { edit(b => { const l = b.log[b.log.length - 1]; if (l) { l.ok = true; l.why = '人が○に直した'; } }); cam.last = null; refresh(draw); toast('良品に加えました。次から○になりやすくなります', false, 5000); }).catch(e => toast(e.message)); return STAY; };
+  PICK.ref = async fs => { const id = cam.pickFor || U.insp; try { for (const f of fs.slice(0, 8 - box(id).refs.length)) await addRef(await open(f), id); toast('良品として登録しました', true); } catch (e) { toast(e.message, false, 7000); } refresh(draw); };
+  PICK.shot = async ([f]) => { const id = cam.pickFor || U.insp; try { await check(await open(f), id); } catch (e) { toast(e.message, false, 7000); } };
+  ACT.wasok = () => { const c = cam.last.pic, id = cam.last.id; addRef(c, id).then(() => { edit(b => { const l = b.log[b.log.length - 1]; if (l) { l.ok = true; l.why = '人が○に直した'; } }, id); cam.last = null; refresh(draw); toast('良品に加えました。次から○になりやすくなります', false, 5000); }).catch(e => toast(e.message)); return STAY; };
   ACT.inclear = () => { cam.last = null; }; ACT.delref = t => { edit(b => { b.refs.splice(+t.dataset.i, 1); delete b.noise; }); toast('外しました', true); };
   ACT.incsv = () => { const e = entry(U.insp); csv(`検品_${e.name}`, [['日時', '結果', '内容', '重さ g'], ...box().log.map(l => [l.t.replace('T', ' '), l.ok ? '○' : '×', l.why, l.w ?? ''])]); return STAY; };
   SET.initem = (k, i, v) => { if (!v) return void (U.typed = null); const p = itemOf(v, 'in-item'); if (p.err) return p.err; U.insp = p.id; cam.last = null; U.inw = null; }; SET.inlevel = (k, i, v) => edit(b => { b.level = v; }); SET.inw0 = (k, i, v) => edit(b => { if (v == null) delete b.w; else b.w = v; }); SET.inw1 = (k, i, v) => { U.inw = v; };

@@ -22,14 +22,20 @@
   ACT.measadd = t => {
     const k = t.dataset.k, f = U.mm, per = +t.dataset.v || f.per || 1, before = D(), row = U.mrow, e = U.view === 'cost' && entry(U.id);
     S.change(w => {
-      const l = w.meas[k] ||= []; l.push({ d: x.today(), n: f.n, min: f.min, per }); w.table[k] = C.measured(l);
-      if (e && !e.custom && row) (w.picks[e.id] ||= {})[row] = 'b';
-      if (e && e.custom && row && w.picks[e.id]) { delete w.picks[e.id][row]; if (!Object.keys(w.picks[e.id]).length) delete w.picks[e.id]; }
+      const l = w.meas[k] ||= [], m = { d: x.today(), n: f.n, min: f.min, per }; l.push(m); w.table[k] = C.measured(l);
+      if (!e || !row) return; const was = (w.picks[e.id] || {})[row], use = e.custom ? undefined : 'b';
+      if (was === use) return; m.pick = [e.id, row, was ?? null]; setPick(w, e.id, row, use);
     });
     U.mm = {}; U.focus = 'mm-n'; effect(before, `1本 ${sec(f.min * 60 / f.n)}で記録しました`);
   };
-  ACT.measdel = t => { const k = t.dataset.k, before = D(); S.change(w => { const l = w.meas[k]; l.splice(+t.dataset.i, 1); if (l.length) w.table[k] = C.measured(l); else { delete w.meas[k]; delete w.table[k]; } }); effect(before, '記録を削除しました'); };
-  ACT.measback = t => { const k = t.dataset.k, before = D(); S.change(w => { delete w.meas[k]; delete w.table[k]; }); effect(before, '戻しました'); };
+  const setPick = (w, id, row, v) => { const p = w.picks[id] ||= {}; if (v == null) delete p[row]; else p[row] = v; if (!Object.keys(p).length) delete w.picks[id]; };
+  const back = (w, l, gone) => gone.forEach(m => {
+    if (m.pick) { const [id, row, was] = m.pick, e = entry(id), next = l.find(q => !q.pick && !q.from); if (next) next.pick = m.pick; else if (e && ((w.picks[id] || {})[row] ?? null) === (e.custom ? null : 'b')) setPick(w, id, row, was); }
+    if (m.from) { const [rid, key] = m.from.split(':'), r = w.actuals.find(q => q.id === rid); if (r) x.unpick(w, r, key); }
+  });
+  x.unpick = (w, r, key) => { if (!(r.pick || {})[key]) return; delete r.pick[key]; if ((w.picks[r.item] || {})[key] === 'b') setPick(w, r.item, key, null); };
+  ACT.measdel = t => { const k = t.dataset.k, before = D(); S.change(w => { const l = w.meas[k]; back(w, l, l.splice(+t.dataset.i, 1)); if (l.length) w.table[k] = C.measured(l); else { delete w.meas[k]; delete w.table[k]; } }); effect(before, '記録を削除しました'); };
+  ACT.measback = t => { const k = t.dataset.k, before = D(); S.change(w => { const l = w.meas[k] || []; delete w.meas[k]; delete w.table[k]; back(w, [], l); }); effect(before, '戻しました'); };
   ACT.measclose = () => { U.mrow = U.edit = null; U.mm = {}; };
   ACT.meas = t => { U.mrow = U.mrow === t.dataset.k ? null : t.dataset.k; U.mm = {}; U.focus = U.mrow ? 'mm-n' : t.id; };
   ACT.tab = t => { U.tab = t.dataset.v; U.mrow = null; };
@@ -37,15 +43,16 @@
   HOOK.time = (e, c) => {
     const lot = S.work.lots[e.id], t = timesOf(e, c), up = t.full - t.net > .05, top = Math.max(1, ...t.list.map(r => (r.sec || 0) * (1 + r.up))), row = k => c.rows.find(r => r.key === k), set = Object.values(D().rule.proc).some(p => p.setup);
     const why = r => { const q = row(r.key), b = q.b, o = [];
-      o.push(r.src === 'hand' ? '手で直した時間' : r.src === 'sheet' ? '計算書' : r.src === 'none' ? '時間が分かりません' : r.src === 'estimate' ? (b.far ? '推定　近い実測なし' : '近い欄から推定') : r.src === 'base' ? '元の品番と同じ' : /測った値/.test(b.ref) ? '測った値' : '作業時間の表');
-      if (r.src === 'sheet' && b && b.min != null && Math.abs(b.min - q.a.min) > .004) o.push(`${/測った値/.test(b.ref) ? '測った値' : b.src === 'estimate' ? '推定' : '表'}では ${sec(b.min * 60)}`); return o.join('。'); };
+      if (r.src === 'sheet' && !q.a) o.push('計算書にはない工程');
+      else o.push(r.src === 'hand' ? '手で直した時間' : r.src === 'sheet' ? '計算書' : r.src === 'none' ? '時間が分かりません' : r.src === 'estimate' ? (b.far ? '推定　近い実測なし' : '近い欄から推定') : r.src === 'base' ? '元の品番と同じ' : /測った値/.test(b.ref) ? '測った値' : '作業時間の表');
+      if (r.src === 'sheet' && b && b.min != null && (!q.a || Math.abs(b.min - q.a.min) > .004)) o.push(`${/測った値/.test(b.ref) ? '測った値' : b.src === 'estimate' ? '推定' : '表'}では ${sec(b.min * 60)}`); return o.join('。'); };
     const keyOf = r => { const n = r.table && r.at && tableOf(r.table), q = n && C.cellFor(D().tables[n], r.at.od, r.at.len, r.at.bends); return q ? [n, q.bends, q.od, q.len].join('|') : null; };
     const n = up ? 5 : 3;
     return `<div class="scroll"><table class="tm"><thead><tr><th>工程</th><th class="n">1本の秒数</th>${up ? '<th class="n">上乗せ</th><th class="n">上乗せした秒数</th>' : ''}<th></th></tr></thead><tbody>
       ${GROUPS.map(([g, name]) => { const rs = t.list.filter(r => r.group === g); return rs.length ? `<tr class="g"><td>${name}</td><td class="n" colspan="${up ? 3 : 1}">${sec(rs.reduce((s, r) => s + (r.sec || 0) * (1 + r.up), 0))}</td><td></td></tr>${rs.map(r => { const k = keyOf(r), open = U.mrow === r.key && k; return `<tr class="${open ? 'open' : ''}"><td><span class="lab ${r.sec == null ? 'dot' : ''}">${esc(r.label)}</span><small>${esc(why(r))}</small></td><td class="n fig">${sec(r.sec)}</td>${up ? `<td class="n">${r.up ? '+' + pct(r.up) : ''}</td><td class="n fig">${r.sec == null ? '—' : sec(r.sec * (1 + r.up))}</td>` : ''}<td class="tb"><i style="--w:${((r.sec || 0) * (1 + r.up) / top * 100).toFixed(1)}%"></i>${k ? `<button class="txt" id="ms-${r.key}" data-act="meas" data-k="${r.key}">${open ? '閉じる' : '測った時間を入れる'}</button>` : ''}</td></tr>${open ? `<tr class="open"><td colspan="${n}">${measPanel(k, r.per)}</td></tr>` : ''}`; }).join('')}` : ''; }).join('')}
       <tr class="s t"><td>1本の合計</td><td class="n">${sec(t.net)}</td>${up ? `<td></td><td class="n">${sec(t.full)}</td>` : ''}<td class="sub" style="font-weight:400;font-size:13px">${hm(t.full)}${t.guess ? `　推定 ${t.guess}工程を含む` : ''}</td></tr></tbody></table></div>
       ${t.missing.length ? `<p class="warn" style="margin-top:14px">時間が分からず、合計に入っていない工程があります: ${esc(t.missing.join('、'))}</p>` : ''}
-      <div class="lotrow">${field('1回に作る本数', 'lot2', lot, { set: 'lot', k: e.id, min: 1, max: 9999999, int: 1, ph: '本数' })}${lot ? `<p><b class="fig">${lot.toLocaleString()}本で ${hm(t.lot)}</b><br><small>${t.setup ? `段取り ${hm(t.setup)} ＋ ` : ''}1本 ${sec(t.full)} × ${lot.toLocaleString()}本${t.setup ? '' : '　段取りは未入力'}</small></p>` : '<p class="sub">本数を入れると、全部でかかる時間が出ます。</p>'}${set ? '' : `<button class="txt" id="torule2" data-act="torule">段取り時間を入れる</button>`}</div>
+      <div class="lotrow">${field('1回に作る本数', 'lot2', lot, { set: 'lot', k: e.id, min: 1, max: 9999999, int: 1, ph: '例 300' })}${lot ? `<p><b class="fig">${lot.toLocaleString()}本で ${hm(t.lot)}</b><br><small>${t.setup ? `段取り ${hm(t.setup)} ＋ ` : ''}1本 ${sec(t.full)} × ${lot.toLocaleString()}本${t.setup ? '' : '　段取りは未入力'}</small></p>` : '<p class="sub">本数を入れると、全部でかかる時間が出ます。</p>'}${set ? '' : `<button class="txt" id="torule2" data-act="torule">段取り時間を入れる</button>`}</div>
       <ul class="notes"><li>パーカーと塗装は1釜・1ハンガーの単価で計算するので、秒数に入りません。</li><li>${up ? `上乗せは「単価」の「工程ごとの決まり」で変えられます。` : `取り回しなどの上乗せは、今は付けていません。「単価」の「工程ごとの決まり」で付けられます。`}</li></ul>`;
   };
   VIEW.table = () => {
