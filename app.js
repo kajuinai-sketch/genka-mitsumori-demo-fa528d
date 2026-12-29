@@ -138,6 +138,7 @@
   }
   function vCost() {
     const e = entry(U.id) || entries()[0]; U.id = e.id;
+    if (U.back && U.back.item !== e.id) U.back = null; if (U.cseen !== e.id) { U.cseen = e.id; U.ht = performance.now(); }
     const c = calc(e), x = e.custom, m = x ? null : biggest(c.rows), edited = Object.keys(S.work.picks[e.id] || {}).length;
     const baseTotal = x && C.total(e.it, C.rows(D(), e.it, null, S.work.lots[e.id]), null, 'b').total, over = S.work.spec[e.id] || {};
     main.innerHTML = `<div class="work">${sideList()}<div class="body"><div class="bar"><div class="t">${x ? inp('f-name', x.name, { set: 'x', k: 'name', text: 1, cls: 'name', label: '品番', must: 1 }) : `<h2>${esc(e.name)}</h2>`}<p class="sub">${x ? `${esc(e.lost || e.it.code)} をもとに作成　${esc(e.pipe.mat)} ${dims(e.pipe)}　${finish(e.spec)}` : '見本の計算書がある品番'}</p></div>
@@ -344,7 +345,7 @@
     const it = asEntry(item).it; Object.entries(q.fix || {}).forEach(([k, v]) => ctx.heir.H.set(item, it, picks, k, v));
     return { item, picks, lost };
   }
-  const readOf = q => [...(q.parts ? ['parts'] : []), ...(q.painted != null ? ['painted'] : []), ...(q.R ? ['R'] : [])];
+  const readOf = q => [...(q.parts ? ['parts'] : []), ...(q.painted != null ? ['painted'] : []), ...(q.R ? ['R'] : [])].filter(k => !(q.ask || []).includes(k));
   function addItem(w, e, q = {}) {
     const { item, picks, lost } = draft(e, q), id = S.nextId('n'), h = ctx.heir; Object.assign(item, { id, todo: q.todo || h.H.ask(h.H.keys(C, h.T(), asEntry(item)), readOf(q)) });
     w.items.push(item); if (q.drawing) w.drawings[id] = q.drawing; if (Object.keys(picks).length) w.picks[id] = picks; S.dropped = lost.length;
@@ -413,7 +414,7 @@
     part: (k, i, v) => S.change(w => { const p = custom(w).spec.parts[i]; if (+k === 0) { p[0] = String(v || '').normalize('NFKC').trim(); p.length = 2; } else if (+k === 2 && v == null) p.length = 2; else p[k] = v; }),
     weld: (k, i, v) => S.change(w => { const q = custom(w).spec.welds[i]; if (k === 'how' && v === 'co2') delete q.how; else q[k] = v; if (k === 'n') ctx.heir.seen(custom(w), ['weld' + i]); if (k === 'how') ['weld', 'wtack'].forEach(n => dropPick(w, n, +i, true)); }),
     tack: (k, i, v) => S.change(w => { custom(w).spec.tack = v; ctx.heir.again(custom(w), ['tack']); }), painted: (k, i, v) => S.change(w => { custom(w).spec.painted = v === '1'; ctx.heir.seen(custom(w), ['painted']); ctx.heir.again(custom(w), ['hanger']); }),
-    q: (k, i, v) => { if (k === 'due' && (v = dayIn(v)) == null) return DAYNG; S.change(w => { const q = quote(w); q[k] = v ?? ''; if (k === 'due') delete q.ask; }); }, addline: (k, i, v) => { if (!v) return void (U.typed = null); const p = itemOf(v, 'addline'); if (p.err) return p.err; const no = ctx.heir.hold(entry(p.id)); if (no) return no; S.change(w => addLine(quote(w), p.id)); },
+    q: (k, i, v) => { if (k === 'due' && (v = dayIn(v)) == null) return DAYNG; S.change(w => { const q = quote(w); q[k] = v ?? ''; if (k === 'due') delete q.ask; if (HOOK.qfree) HOOK.qfree(w, q, k); }); }, addline: (k, i, v) => { if (!v) return void (U.typed = null); const p = itemOf(v, 'addline'); if (p.err) return p.err; const no = ctx.heir.hold(entry(p.id)); if (no) return no; S.change(w => addLine(quote(w), p.id)); },
     line: (k, i, v) => S.change(w => { const l = quote(w).lines[i], e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; if (k === 'add') l.unit = Math.max(1, Math.round((Math.round(cost) || cost) * (1 + v / 100))); else l[k] = v; if (k !== 'qty') { l.costAt = cost; delete l.by; } }),
     qall: (k, i, v) => { if (v == null) return; S.change(w => { quote(w).lines.forEach(l => { const e = entry(l.item), cost = e ? calcFor(e, l.qty).now.total : l.costAt; l.unit = Math.max(1, Math.round((Math.round(cost) || cost) * (1 + v / 100))); l.costAt = cost; delete l.by; }); }); toast(`${quote().lines.length}行に${v}%の上乗せを付けました`, true); },
     tb: (k, i, v) => { U.table = v; U.bends = 1; U.edit = null; }, bd: (k, i, v) => { U.bends = +v; U.edit = null; },
@@ -441,12 +442,13 @@
   const later = () => { waiting = true; if (!down) setTimeout(flush, 0); };
   function flush() { if (!waiting || down) return; waiting = false; refresh(front()); }
   const front = () => $('#new').open ? drawNew : $('#imp').open ? drawImp : draw;
-  addEventListener('pointerdown', () => { down = true; }, true);
+  const stale = () => { if (U.rej && performance.now() - U.rej.at > 600) U.rej = null; };
+  addEventListener('pointerdown', () => { down = true; stale(); }, true); addEventListener('keydown', stale, true);
   ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, () => { down = false; if (waiting) setTimeout(flush, 0); }, true));
   document.addEventListener('change', e => {
     const t = e.target.closest('[data-set]'); if (!t) return;
     const r = read(t), err = r.bad || SET[t.dataset.set](t.dataset.k, t.dataset.i, r.v); U.bad = typeof err === 'string';
-    if (typeof err === 'string') toast(err);
+    if (typeof err === 'string') { toast(err); U.rej = { id: t.id, at: performance.now(), msg: err }; if (HOOK.bad) HOOK.bad(t); } else if (U.rej && U.rej.id === t.id) U.rej = null;
     later();
   });
   document.addEventListener('click', e => {
@@ -483,19 +485,20 @@
     a.download = name.replace(/[\\/:*?"<>|]/g, '_') + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
   let toastT; const untoast = () => { clearTimeout(toastT); const t = $('#toast'); if (t.matches(':popover-open')) t.hidePopover(); };
+  const toasted = () => { const t = $('#toast'); return t.matches(':popover-open') ? t.textContent : ''; };
   function toast(msg, canUndo, ms) { canUndo = canUndo && S.fresh; untoast(); const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${canUndo ? '<button class="txt" data-act="undo">元に戻す</button>' : ''}`; t.showPopover(); const sb = $('#status').getBoundingClientRect(); if (sb.right > 0) { t.style.setProperty('--r', Math.max(14, innerWidth - sb.right) + 'px'); t.style.setProperty('--t', Math.max(6, sb.top + sb.height / 2 - t.offsetHeight / 2) + 'px'); } toastT = setTimeout(untoast, ms || (canUndo ? 7000 : 3500)); }
   S.onChange = () => { if ($('#toast [data-act=undo]')) untoast(); };
   S.onStatus = () => { const s = $('#status'), bad = S.status === 'error' || S.off, m = { saved: S.at ? `${S.at.getHours()}:${String(S.at.getMinutes()).padStart(2, '0')} に保存しました` : '', saving: '保存しています', error: S.why || '保存できていません。自動でやり直します' }; s.innerHTML = S.off && S.status === 'saved' ? 'つながっていません。自動でやり直します' : esc(m[S.status]).replace('。', '。<wbr>'); s.classList.toggle('bad', !!bad); };
   let ime = false; addEventListener('compositionstart', () => { ime = true; }, true); addEventListener('compositionend', () => { ime = false; }, true);
   S.where = () => decodeURIComponent(location.hash.slice(1));
-  S.busy = () => ime || !!document.querySelector('#new[open],#imp[open]') || [...main.querySelectorAll('input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=search]),textarea')].some(t => t.value !== t.defaultValue);
-  S.onSync = other => { if (other) { if (U.view === 'cost' && !entry(U.id)) U.id = D0.items[0].code; if (U.view !== 'team') refresh(draw); else nav(); } if (ctx.bar) ctx.bar(); };
+  S.busy = () => ime || !!document.querySelector('#new[open],#imp[open],#view[open]') || [...main.querySelectorAll('input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=search]),textarea')].some(t => t.value !== t.defaultValue);
+  S.onSync = other => { if (other) { if (U.view === 'cost' && !entry(U.id)) U.id = D0.items[0].code; if (U.view !== 'team') { U.sync = true; try { refresh(draw); } finally { U.sync = false; } } else nav(); } if (ctx.bar) ctx.bar(); };
   Object.assign(VIEW, { list: vList, cost: vCost, quote: vQuote, deal: vDeal, price: vPrice }); OWN.rules = vRules;
   const draw = () => { if (LEAVE.now && LEAVE.now !== U.view) { LEAVE[LEAVE.now] && LEAVE[LEAVE.now](); } LEAVE.now = U.view; VIEW[U.view](); nav(); };
   function refresh(f) {
-    const id = U.focus || (document.activeElement && document.activeElement.id), pos = ['.side', '#grid'].map(s => $(s) && [$(s).scrollTop, $(s).scrollLeft]), y = scrollY; f();
+    const sig = e => (e && e.id ? String(e.value ?? '') + '\n' + ((e.dataset && e.dataset.name) || '') : ''), el0 = document.activeElement, was = (el0 && el0.id) || '', sig0 = sig(el0), id = U.focus || was, pos = ['.side', '#grid'].map(s => $(s) && [$(s).scrollTop, $(s).scrollLeft]), y = scrollY; U.nofocus = false; f();
     ['.side', '#grid'].forEach((s, i) => { if ($(s) && pos[i]) [$(s).scrollTop, $(s).scrollLeft] = pos[i]; }); if (f === draw) scrollTo(0, y);
-    const n = id && document.getElementById(id); if (n) { n.focus({ preventScroll: !U.focus }); if (n.tagName === 'INPUT' && n.select && n.type !== 'checkbox' && n.type !== 'search') n.select(); } U.focus = null;
+    const n = id && !U.nofocus && document.getElementById(id); if (n) { if (id !== was || sig(n) !== sig0) { U.ft = performance.now(); U.fid = id; } n.focus({ preventScroll: !U.focus }); if (n.tagName === 'INPUT' && n.select && n.type !== 'checkbox' && n.type !== 'search') n.select(); } U.focus = null;
   }
   function nav() {
     const n = HOOK.count ? HOOK.count() : 0, cnt = { arrive: [n, '確かめていない図面'], quote: [S.work.quotes.filter(q => q.lines.length && !q.sent).length, '出していない見積書'], deal: [waiting4().length, '返事を待っている見積書'] };
@@ -515,7 +518,7 @@
   ACT.seek = t => { const v = t.dataset.v, i = v.indexOf('/'), view = v.slice(0, i), id = v.slice(i + 1); unseek(); gs.blur(); if (view === 'arrive') return ACT.totodo(t); if (view === 'master') return ACT.mstart({ dataset: { v: id } }); go(view, id); return STAY; };
   gs.addEventListener('focus', seek); gs.addEventListener('input', e => { if (!e.isComposing) seek(); });
   gs.addEventListener('keydown', e => {
-    if (e.isComposing) return; const l = [...gsl.querySelectorAll('button')], i = l.findIndex(b => b.classList.contains('on'));
+    if (e.isComposing || e.keyCode === 229) return; const l = [...gsl.querySelectorAll('button')], i = l.findIndex(b => b.classList.contains('on'));
     if (e.key === 'Escape') { unseek(); gs.blur(); } else if (e.key === 'Enter') { e.preventDefault(); if (l[i]) l[i].click(); }
     else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && l.length) { e.preventDefault(); l[i] && l[i].classList.remove('on'); const n = l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length]; n.classList.add('on'); n.scrollIntoView({ block: 'nearest' }); }
   });
@@ -527,8 +530,9 @@
     const h = '#' + view + (view === 'cost' ? '/' + U.id : view === 'quote' && U.quote ? '/' + U.quote : '');
     if (decodeURIComponent(location.hash) !== h) history.pushState(null, '', h); render(); scrollTo(0, 0);
   }
-  function fromHash() { const [v, i] = decodeURIComponent(location.hash.slice(1)).split('/'); U.view = VIEW[v] ? v : 'list'; if (v === 'cost' && i && entry(i)) U.id = i; if (v === 'quote' && i) U.quote = i; U.edit = null; render(); }
-  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, draft, asEntry, readOf, go, refresh, draw, render, csv, pickFile, post, toast, untoast, today, jdate, dayIn, dayText, DAYNG, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav, places, placeOf, plansOf, chosen, runOf, dealRow, follow, shape, noDrawOf: code => `img/${encodeURIComponent(code)}.png` };
+  function fromHash() { const el = document.activeElement; if (el && el !== document.body && el.blur) el.blur();
+    const [v, i] = decodeURIComponent(location.hash.slice(1)).split('/'); U.view = VIEW[v] ? v : 'list'; if (v === 'cost' && i && entry(i)) U.id = i; if (v === 'quote' && i) U.quote = i; U.edit = null; render(); }
+  const ctx = { $, main, C, S, U, D0, D, esc, jp, yen, sign, pct, dims, entries, entry, calc, calcFor, inp, field, pickItem, itemOf, drawNew, tackOf, finish, thumb, urls, openView, addItem, draft, asEntry, readOf, go, refresh, draw, render, csv, pickFile, post, toast, untoast, toasted, today, jdate, dayIn, dayText, DAYNG, VIEW, ACT, SET, KINDS, OWN, PICK, LEAVE, HOOK, STAY, noDraw, GROUPS, latest, addLine, newQuote, moved, kin, nav, places, placeOf, plansOf, chosen, runOf, dealRow, follow, shape, noDrawOf: code => `img/${encodeURIComponent(code)}.png` };
   (window.Mods || []).forEach(f => f(ctx));
   addEventListener('popstate', fromHash); fromHash();
 })();
