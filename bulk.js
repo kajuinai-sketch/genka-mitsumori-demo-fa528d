@@ -32,7 +32,7 @@ if (typeof window !== 'undefined') (window.Mods ||= []).push(x => {
   'use strict';
   const { $, main, S, U, D, esc, yen, jdate, go, refresh, draw, post, toast, untoast, csv, pickFile, VIEW, ACT, SET, PICK, HOOK, STAY } = x, B = window.Bulk, NAME = Object.fromEntries(B.FIELDS.map(f => [f[0], f[1]]));
   const all = () => S.work.master || {}, text = m => [m.mat, m.od != null ? `φ${m.od}${m.t != null ? '×' + m.t : ''}${m.len != null ? '×' + m.len : ''}` : m.len != null ? `長さ${m.len}` : '', m.bends ? `曲げ${m.bends}回` : '', m.painted ? '塗装あり' : ''].filter(Boolean).join('　') || m.size || '';
-  const priceText = p => p ? `${yen(p[2])}<small>　${[p[0] ? jdate(p[0]) : '', p[1] ? p[1].toLocaleString() + '本' : ''].filter(Boolean).join('・')}</small>` : '';
+  const priceText = p => p ? `${yen(p[2])}<small>　${esc([p[0] ? jdate(p[0]) : '', p[1] ? p[1].toLocaleString() + '本' : ''].filter(Boolean).join('・'))}</small>` : '';
   let idx = null, of = null; const find = (no, to) => { const w = S.work.master; if (of !== w || idx.n !== Object.keys(w || {}).length) { idx = new Map(); idx.n = 0; Object.values(w || {}).forEach(m => { const c = B.canon(m.no); idx.set(c, [...(idx.get(c) || []), m]); idx.n++; }); of = w; } const c = B.canon(no); if (c.length < 4) return null; const l = idx.get(c) || []; return (to && l.find(m => B.firm(m.to) === B.firm(to))) || (l.length === 1 || !to ? l[0] : l.find(m => !m.to)) || null; };
   const last = (no, to) => { const m = find(no, to), p = B.price(m); return p && { m, date: p[0], qty: p[1], final: p[2] }; };
   const word = s => (s || '').normalize('NFKC').toLowerCase().trim(), hit = (m, q) => !q || word([m.no, m.to, m.mat, m.size, text(m)].join(' ')).includes(q);

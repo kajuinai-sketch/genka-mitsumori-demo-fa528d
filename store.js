@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const EMPTY = { rev: 0, picks: {}, asks: {}, items: [], quotes: [], table: {}, spec: {}, drawings: {}, prices: { parts: {}, pipes: {}, rates: {} }, log: [], rules: {}, lots: {}, deals: [], reads: [], partInfo: {}, partNo: {}, sales: {}, inspect: {}, arr: {}, senders: {}, meas: {}, places: null, plans: {}, make: {}, actuals: [], master: {} };
-  const M = root.Merge, Store = { work: null, status: 'saved', at: null, me: null, share: false, here: [], keep: null, lost: [], onStatus: () => {}, onChange: () => {}, onSync: () => {}, onLost: () => {}, busy: () => false, where: () => '', undoStack: [], fresh: false, leaving: false };
+  const M = root.Merge, Store = { work: null, status: 'saved', at: null, me: null, share: false, here: [], keep: null, aside: 0, lost: [], onStatus: () => {}, onChange: () => {}, onSync: () => {}, onLost: () => {}, busy: () => false, where: () => '', undoStack: [], fresh: false, leaving: false };
   const tag = [...crypto.getRandomValues(new Uint8Array(6))].map(n => 'abcdefghijkmnpqrstuvwxyz'[n % 24]).join('');
   let base = null, snap = null, seen = 0, queue = [], got = [], num = 0, count = 0, timer = null, busy = false, poller = null, fails = 0;
   const set = s => { Store.status = s; if (s === 'saved') Store.at = new Date(); Store.onStatus(); };
@@ -10,12 +10,12 @@
     const r = await fetch(url, o); if (r.status === 401) { Store.leaving = true; location.href = '/login'; await new Promise(() => {}); }
     const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || '読み込めません'), { status: r.status }); return j;
   }
-  const know = j => { ['me', 'share', 'here', 'keep'].forEach(k => { if (k in j) Store[k] = j[k]; }); };
+  const know = j => { ['me', 'share', 'here', 'keep', 'aside'].forEach(k => { if (k in j) Store[k] = j[k]; }); };
   Store.load = async () => {
     const j = await call('/api/work'); know(j); base = full(j.work); seen = j.rev; Store.work = M.copy(base); snap = M.copy(base); poll(4000);
   };
   function add(ops, label, undoable) { const g = { n: ++num, ops, ...(label ? { label } : {}) }; queue.push(g); if (undoable) { Store.undoStack.push(g); if (Store.undoStack.length > 60) Store.undoStack.shift(); } set('saving'); clearTimeout(timer); timer = setTimeout(send, 350); return g; }
-  const pack = () => JSON.stringify({ cid: tag, rev: seen, at: Store.where(), groups: queue });
+  const pack = () => JSON.stringify({ cid: tag, rev: seen, at: Store.where(), groups: queue }, (k, v) => typeof v === 'string' && v.toWellFormed ? v.toWellFormed() : v);
   async function send() {
     clearTimeout(timer); timer = null; if (busy || !queue.length) return; busy = true; const last = queue[queue.length - 1].n;
     try { const j = await call('/api/patch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: pack() }); queue = queue.filter(g => g.n > last); fails = 0; take(j); if (!queue.length) set('saved'); }
